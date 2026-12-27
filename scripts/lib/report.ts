@@ -69,9 +69,11 @@ export function formatCompletenessReport(data: DashboardData): string {
 
   // 持有人报告
   const reportCounts = data.etfs.map((e) => e.holderReports.length)
+  const withReports = reportCounts.filter((count) => count > 0).length
+  const totalReports = reportCounts.reduce((sum, count) => sum + count, 0)
   const reportDates = [...new Set(data.etfs.flatMap((e) => e.holderReports.map((r) => r.reportDate)))]
   lines.push(
-    `持有人报告: ${data.etfs.length}/${data.etfs.length} 只各 ${Math.min(...reportCounts)} 期 (${reportDates.join(', ')})`,
+    `持有人报告: ${withReports}/${data.etfs.length} 只有披露（共 ${totalReports} 期${reportDates.length ? `；报告期 ${reportDates.join(', ')}` : ''}）`,
   )
 
   // 净值

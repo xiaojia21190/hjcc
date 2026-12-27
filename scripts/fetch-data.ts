@@ -210,14 +210,27 @@ async function fetchOfficialShareHistories(
   const szQuotes = picks
     .map(({ quote }) => quote)
     .filter((quote) => quote.market === 'SZ')
-  for (const quote of szQuotes) {
+  let szseStreak = 0
+  for (const [szIndex, quote] of szQuotes.entries()) {
     const dates = fetchDatesByCode.get(quote.code) ?? []
     if (!dates.length) continue
+    // 深交所接口整体不可用时（连续两只 ETF 全部区间失败），跳过剩余深市 ETF 并记下缺口，
+    // 避免「每只 × 每段」反复重试把一次抓取拖到几十分钟。
+    if (szseStreak >= 2) {
+      gaps.set(quote.code, {
+        szseFailedRanges: [`${dates[0]}..${dates[dates.length - 1]}`],
+      })
+      console.warn(
+        `深交所 ETF 份额接口疑似不可用，跳过 ${quote.code}（剩余 ${szQuotes.length - szIndex} 只深市 ETF）`,
+      )
+      continue
+    }
     const { points: fetched, failedRanges, fetchedDates } = await fetchSzseDailyShares(
       quote.code,
       dates[0]!,
       dates[dates.length - 1]!,
     )
+    szseStreak = fetched.length === 0 && failedRanges.length > 0 ? szseStreak + 1 : 0
     histories.set(
       quote.code,
       mergeOfficialPoints(histories.get(quote.code) ?? [], fetched),
@@ -237,8 +250,16 @@ async function fetchOfficialShareHistories(
       }
     }
 
-    // 请求了但未返回的交易日 = 份额尚未发布（与 HTTP 失败的 failedRanges 区分）
-    const szseEmptyDates = dates.filter((d) => !fetchedDates.has(d))
+    // 请求了但未返回的交易日 = 份额尚未发布（与 HTTP 失败的 failedRanges 区分）；
+    // 落在失败区间内的日期属于抓取失败，不应计为「未发布」。
+    const failedSpans = failedRanges.map((range) =>
+      range.split(' ')[0]!.split('..'),
+    )
+    const inFailedRange = (date: string) =>
+      failedSpans.some(([s, e]) => !!s && !!e && date >= s && date <= e)
+    const szseEmptyDates = dates.filter(
+      (date) => !fetchedDates.has(date) && !inFailedRange(date),
+    )
     const gap: { szseFailedRanges?: string[]; szseEmptyDates?: string[] } = {}
     if (failedRanges.length) gap.szseFailedRanges = failedRanges
     if (szseEmptyDates.length) gap.szseEmptyDates = szseEmptyDates

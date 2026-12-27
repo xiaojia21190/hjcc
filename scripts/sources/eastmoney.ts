@@ -704,15 +704,16 @@ export function parseHolderStructure(text: string): HolderStructurePoint[] {
 }
 
 // ---------- 历史净值 ----------
+/** 净值并发批大小：东财单页请求在板卡上约 0.5~1.5s，串行 40 页要 1 分钟以上 */
+const NAV_BATCH_SIZE = 4
+
 export async function fetchNavHistory(
   code: string,
-  // 十大持有人最多覆盖近六年；抓足历史净值，避免旧报告套用最新净值。
-  pages = 80,
+  // 覆盖 600 日裁剪窗 + 480 日分位（约 730 个交易日），40 页 × 20 条 ≈ 800 条足够
+  pages = 40,
 ): Promise<NavPoint[]> {
-  const points: NavPoint[] = []
-  for (let page = 1; page <= pages; page++) {
+  const fetchPage = async (page: number): Promise<NavPoint[] | null> => {
     const url = `https://api.fund.eastmoney.com/f10/lsjz?fundCode=${code}&pageIndex=${page}&pageSize=50&startDate=&endDate=`
-    let pageFailed = true
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         const json = await fetchJson<{
@@ -726,34 +727,41 @@ export async function fetchNavHistory(
           }
         }>(url, 'https://fundf10.eastmoney.com/')
         const list = json.Data?.LSJZList ?? []
-        if (!list.length) {
-          pageFailed = false
-          break
-        }
-        for (const row of list) {
-          points.push({
-            date: row.FSRQ,
-            nav: Number(row.DWJZ) || 0,
-            accNav: Number(row.LJJZ) || Number(row.DWJZ) || 0,
-            changePct:
-              row.JZZZL === '' || row.JZZZL == null
-                ? null
-                : Number(row.JZZZL),
-          })
-        }
-        pageFailed = false
-        break
+        return list.map((row) => ({
+          date: row.FSRQ,
+          nav: Number(row.DWJZ) || 0,
+          accNav: Number(row.LJJZ) || Number(row.DWJZ) || 0,
+          changePct:
+            row.JZZZL === '' || row.JZZZL == null ? null : Number(row.JZZZL),
+        }))
       } catch (e) {
         if (attempt === 2) console.warn(`  nav ${code} page ${page}`, e)
         await sleep(400 * 2 ** attempt)
       }
     }
-    if (pageFailed) {
-      // 单页彻底失败：记录但继续下一页，不丢整段净值
-      console.warn(`  nav ${code} page ${page} 跳过（重试用尽）`)
-      continue
+    return null
+  }
+
+  const points: NavPoint[] = []
+  let stop = false
+  for (let start = 1; start <= pages && !stop; start += NAV_BATCH_SIZE) {
+    const batch = Array.from(
+      { length: Math.min(NAV_BATCH_SIZE, pages - start + 1) },
+      (_, index) => start + index,
+    )
+    const results = await Promise.all(batch.map(fetchPage))
+    for (const rows of results) {
+      if (rows == null) continue
+      if (rows.length === 0) {
+        // 已翻到最后一页之后
+        stop = true
+        continue
+      }
+      points.push(...rows)
+      // 东财每页实际最多 20 条（即使 pageSize=50），不足 20 条即末页
+      if (rows.length < 20) stop = true
     }
-    await sleep(120)
+    await sleep(80)
   }
   points.sort((a, b) => a.date.localeCompare(b.date))
   return points

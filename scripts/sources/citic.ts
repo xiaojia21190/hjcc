@@ -230,9 +230,19 @@ export async function fetchCiticPositionHistoryCffex(
     shortTop5Pct: point.shortTop5Pct,
   }))
   const latestDate = existing.map((p) => p.date).sort().at(-1)
-  const startDate = latestDate
-    ? nextDateYyyyMmDd(latestDate)
-    : opts.fullStartDate ?? defaultBackfillStart()
+  // 显式设置 CITIC_BACKFILL_START 且早于缓存起点时，整段回填 envStart→今天并覆盖旧缓存；
+  // 否则有缓存只做增量（从最新日期次日开始）。
+  const envBackfillStart = process.env.CITIC_BACKFILL_START?.trim()
+  const earliestCached = existing.map((p) => p.date).sort()[0]
+  const needsDeepBackfill =
+    !!envBackfillStart &&
+    !!earliestCached &&
+    envBackfillStart.replaceAll('-', '') < earliestCached.replaceAll('-', '')
+  const startDate = needsDeepBackfill
+    ? envBackfillStart!
+    : latestDate
+      ? nextDateYyyyMmDd(latestDate)
+      : opts.fullStartDate ?? defaultBackfillStart()
   const python = process.env.CITIC_PYTHON?.trim() || 'python'
   // Bun 在 Windows 上用默认 spawn 不一定能解析 "python"(WindowsApps shim),
   // 但 shell 能。这里拼成命令字符串交给 shell 解析, 跨平台通用。
