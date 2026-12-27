@@ -2,6 +2,7 @@
 import type { SectorSeries, SectorTrendData } from '../../shared/types'
 import { fetchMarketBars, type MarketBar } from './eastmoney'
 import { fetchJson, sleep } from './http'
+import { FALLBACK_LEVEL2_SECTORS } from './sector-fallback'
 
 /**
  * 东财板块代码按层级分段，每一段各自完整覆盖一次全市场：
@@ -12,6 +13,8 @@ import { fetchJson, sleep } from './http'
 const LEVEL2_CODE_PATTERN = /^BK(0[4-9]|10)/
 const SECTOR_LIST_HOSTS = [
   'https://push2.eastmoney.com',
+  'https://80.push2.eastmoney.com',
+  'https://21.push2.eastmoney.com',
   // push2delay 排最后：其 CDN 节点在 ARM Linux 上会 TCP 连接成功但 HTTP 永远不响应
   'https://push2delay.eastmoney.com',
 ]
@@ -19,6 +22,11 @@ const SECTOR_PAGE_SIZE = 100
 const SECTOR_REFERER = 'https://quote.eastmoney.com/'
 /** 保留的交易日数：需覆盖分位回溯 480 日 + 最长窗口 60 日。 */
 const TREND_DAYS = 600
+/** 东财 m:90 t:2 中 BK04-BK10 段的申万二级板块数（2026 年实测 74 只）。 */
+export const EXPECTED_SECTOR_COUNT = 74
+/** 低于此数量视为覆盖不足：结论与 72 只口径的标定不可比，应告警并保留上次更完整快照。 */
+export const MIN_SECTOR_COUNT = 60
+
 /** 日线起始日，留足冗余以便对齐后仍有 TREND_DAYS 个交易日。 */
 const TREND_BEGIN = '20220101'
 /** 数据点数低于中位数此比例的板块视为次新板块，剔除以免削减公共交易日轴。 */
@@ -74,7 +82,14 @@ export async function fetchSectorList(): Promise<SectorMeta[]> {
       console.warn(`板块列表域名不可用 ${candidate}`, error)
     }
   }
-  if (!first) throw new Error('板块列表主域名与备用域名均不可用')
+  if (!first) {
+    // 板块列表接口被限流/封禁时不能整块放弃：push2his 日线接口通常仍可用，
+    // 用内置的 74 只申万二级清单兜底，保证题材主线仍有完整横截面。
+    console.warn(
+      `板块列表主域名与备用域名均不可用，改用内置申万二级清单（${FALLBACK_LEVEL2_SECTORS.length} 只）`,
+    )
+    return [...FALLBACK_LEVEL2_SECTORS]
+  }
 
   const total = first.data?.total ?? 0
   const rows = [...(first.data?.diff ?? [])]
@@ -132,23 +147,27 @@ export async function collectSectorBars(
 
   const out: RawSector[] = list.map((meta) => ({ ...meta, bars: [] }))
   let streak = 0
+  let aborted = false
   for (const [index, sector] of out.entries()) {
     if (index > 0) await sleep(interval)
     // 首轮失败不打印，留给补抓轮定论，避免同一板块刷两条告警
     sector.bars = await attempt(sector, true)
     streak = sector.bars.length > 0 ? 0 : streak + 1
     if (streak >= streakLimit) {
+      // 熔断只中止首轮快速轮，剩余板块留空并转入下面的低速补抓轮：
+      // 之前直接 return 会把剩余几十只永久丢弃，只入库前十几只且无告警。
       console.warn(
-        `  连续 ${streak} 只板块无数据，判定为接口不可用，中止本轮（剩余 ${out.length - index - 1} 只）`,
+        `  连续 ${streak} 只板块无数据，首轮提前结束（剩余 ${out.length - index - 1} 只转入低速补抓）`,
       )
-      return out
+      aborted = true
+      break
     }
   }
 
   const pending = out.filter((sector) => sector.bars.length === 0)
   if (pending.length === 0) return out
 
-  console.log(`  ${pending.length} 只板块首轮无数据，低速补抓…`)
+  console.log(`  ${pending.length} 只板块${aborted ? '（含熔断跳过）' : ''}首轮无数据，低速补抓…`)
   for (const [index, sector] of pending.entries()) {
     if (index > 0) await sleep(retryInterval)
     sector.bars = await attempt(sector, false)
@@ -213,6 +232,13 @@ export async function fetchSectorTrend(): Promise<SectorTrendData | null> {
     const { dates, sectors } = alignSectors(raw)
     if (dates.length === 0 || sectors.length === 0) {
       throw new Error('板块日线对齐后为空')
+    }
+
+    if (sectors.length < MIN_SECTOR_COUNT) {
+      console.warn(
+        `行业板块覆盖不足：仅 ${sectors.length}/${EXPECTED_SECTOR_COUNT} 只入库（< ${MIN_SECTOR_COUNT}），` +
+          '题材主线结论与标定口径不可比',
+      )
     }
 
     console.log(

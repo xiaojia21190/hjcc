@@ -82,6 +82,32 @@ const items = computed(() => {
       .find((p) => p.estimateMethod === 'anchored')
     return estimateRangeYi(last)?.lowResolution
   })
+  // 机构持有比例硬上限已生效的 ETF 数（最近一个 anchored 点带 instCapYi）
+  const cappedEtfs = anchoredEtfs.filter((etf) => {
+    const last = [...etf.huijinEstimateHistory]
+      .reverse()
+      .find((p) => p.estimateMethod === 'anchored')
+    return last?.instCapYi != null
+  }).length
+  const minNavDays = etfs.length
+    ? Math.min(...etfs.map((etf) => etf.navHistory.length))
+    : 0
+  const sectorQuality = props.data.sectorTrendQuality
+  const sectorCoverage = sectorQuality?.coverage ?? props.data.sectorTrend?.sectors.length ?? 0
+  const sectorExpected = sectorQuality?.expected ?? 74
+  const sectorStale = sectorQuality?.stale ?? false
+  const holderAttempts = etfs.reduce(
+    (sum, etf) => sum + (etf.source.holdersValidation?.latestAttempts ?? 0),
+    0,
+  )
+  const holderDropped = etfs.reduce(
+    (sum, etf) => sum + (etf.source.holdersValidation?.droppedInconsistent ?? 0),
+    0,
+  )
+  const citic = props.data.citicPositionQuality
+  const citicDays = new Set(
+    (props.data.citicPositionHistory ?? []).map((p) => p.date),
+  ).size
 
   return [
     {
@@ -155,9 +181,13 @@ const items = computed(() => {
       detail:
         anchoredEtfs.length === 0
           ? '无汇金披露锚点，不生成估算'
-          : lowResEtfs.length > 0
-            ? `占比区间 ${anchoredEtfs.length}/${total} 只 · ${lowResEtfs.length} 只区间过宽（≥30% 总份额）`
-            : `占比区间 ${anchoredEtfs.length}/${total} 只 · 点估计可用`,
+          : [
+              `情景加权 ${anchoredEtfs.length}/${total} 只`,
+              `机构上限约束 ${cappedEtfs}/${anchoredEtfs.length} 只`,
+              lowResEtfs.length > 0
+                ? `${lowResEtfs.length} 只区间过宽（≥30% 总份额）`
+                : '点估计可用',
+            ].join(' · '),
       tone: (anchoredEtfs.length === 0
         ? 'warn'
         : lowResEtfs.length > 0
@@ -202,6 +232,55 @@ const items = computed(() => {
         const szseFailed = gaps.reduce((s, g) => s + (g.szseFailedRanges?.length ?? 0), 0)
         return sseFailed + szseFailed > 0 ? ('warn' as QualityTone) : ('partial' as QualityTone)
       })(),
+    },
+    {
+      label: '净值历史',
+      status: minNavDays >= 480 ? '正常' : minNavDays >= 120 ? '偏短' : '不足',
+      detail: `最短 ${minNavDays} 个交易日 · 风格主线分位需 ≥480 日`,
+      tone: (minNavDays >= 480 ? 'ok' : minNavDays >= 120 ? 'partial' : 'warn') as QualityTone,
+    },
+    {
+      label: '行业板块',
+      status: sectorStale
+        ? '沿用旧快照'
+        : sectorCoverage >= 60
+          ? '完整'
+          : '覆盖不足',
+      detail: [
+        `${sectorCoverage}/${sectorExpected} 只`,
+        sectorQuality?.fetchedAt ? `抓取 ${sectorQuality.fetchedAt.slice(0, 10)}` : null,
+        sectorQuality?.warning,
+      ]
+        .filter((part): part is string => !!part)
+        .join(' · '),
+      tone: (sectorStale || sectorCoverage < 60 ? 'partial' : 'ok') as QualityTone,
+    },
+    {
+      label: '持有人校验',
+      status: holderDropped > 0 ? '有丢弃' : holderAttempts > total ? '重试后通过' : '通过',
+      detail: `最新一期请求 ${holderAttempts} 次 · 丢弃不自洽 ${holderDropped} 份`,
+      tone: (holderDropped > 0 ? 'partial' : 'ok') as QualityTone,
+    },
+    {
+      label: '中信持仓',
+      status:
+        citic?.source === 'unavailable' || citicDays === 0
+          ? '未接入'
+          : citicDays < 120
+            ? '历史偏短'
+            : '正常',
+      detail: [
+        `${citicDays} 个交易日`,
+        citic?.historyStart ? `${citic.historyStart} 起` : null,
+        citic?.warning,
+      ]
+        .filter((part): part is string => !!part)
+        .join(' · ') || '无数据',
+      tone: (citic?.source === 'unavailable' || citicDays === 0
+        ? 'warn'
+        : citicDays < 120 || citic?.warning
+          ? 'partial'
+          : 'ok') as QualityTone,
     },
   ]
 })

@@ -1,10 +1,17 @@
 /**
  * 汇金持仓估算 — 占比区间口径。
  * 下界：份额变动全归因汇金（逐日累加净份额变化）。
- * 上界：汇金占比不变（被动等比例稀释）。
+ * 上界：汇金占比不变（被动等比例稀释），但不超过「机构持有份额」硬上限
+ *      （汇金系属于机构持有人，来自天天基金 cyrjg 持有人结构）。
  * 展示值：区间加权（偏向下界）。
  */
-import type { EtfSnapshot, HolderReport, NavPoint, ScalePoint } from '../../shared/types'
+import type {
+  EtfSnapshot,
+  HolderReport,
+  HolderStructurePoint,
+  NavPoint,
+  ScalePoint,
+} from '../../shared/types'
 import { computeTrendSignals } from '../../shared/estimate-signals'
 import { nearestNav } from './merge'
 
@@ -14,10 +21,25 @@ type HuijinEstimate = EtfSnapshot['huijinEstimateHistory'][number]
 export const FLOOR_WEIGHT = 2 / 3
 export const CEIL_WEIGHT = 1 / 3
 
+/** 取报告期 <= date 的最近一期机构持有比例（%）；无数据返回 null。 */
+export function nearestInstPct(
+  structure: HolderStructurePoint[] | undefined,
+  date: string,
+): number | null {
+  if (!structure?.length) return null
+  let best: HolderStructurePoint | null = null
+  for (const p of structure) {
+    if (p.date <= date) best = p
+    else break
+  }
+  return best ? best.instPct : null
+}
+
 export function buildHuijinEstimate(
   scale: ScalePoint[],
   reports: HolderReport[],
   navs: NavPoint[],
+  holderStructure?: HolderStructurePoint[],
 ): HuijinEstimate[] {
   const huijinReports = reports
     .filter((report) => report.huijinShares > 0)
@@ -73,11 +95,20 @@ export function buildHuijinEstimate(
       const netSub = s.netSubscriptionYi ?? 0
       floorYi = Math.max(0, Math.min(floorYi + netSub, s.totalSharesYi))
 
-      // 上界：占比不变
-      const ceilYi = (s.totalSharesYi * latestAnchor.huijinPercent) / 100
+      // 上界：占比不变；但汇金属于机构持有人，不得超过最近一期机构持有份额
+      const instPct = nearestInstPct(holderStructure, s.date)
+      const instCapYi =
+        instPct != null ? (s.totalSharesYi * instPct) / 100 : null
+      let ceilYi = (s.totalSharesYi * latestAnchor.huijinPercent) / 100
+      let floorOutYi = floorYi
+      if (instCapYi != null) {
+        // 汇金属于机构持有人：下界与上界都不得超过机构持有份额
+        ceilYi = Math.min(ceilYi, instCapYi)
+        floorOutYi = Math.min(floorOutYi, instCapYi)
+      }
 
       // 展示值（用原始 floor/ceil 加权，结果自然落在 [min, max] 内）
-      const weightedYi = floorYi * FLOOR_WEIGHT + ceilYi * CEIL_WEIGHT
+      const weightedYi = floorOutYi * FLOOR_WEIGHT + ceilYi * CEIL_WEIGHT
       const huijinShares = Math.round(weightedYi * 1e8)
       const huijinValueYi =
         nav != null ? Number((weightedYi * nav).toFixed(4)) : null
@@ -90,8 +121,9 @@ export function buildHuijinEstimate(
         huijinValueYi,
         huijinPct: Number(((weightedYi / s.totalSharesYi) * 100).toFixed(2)),
         // 净申购时 floor 可能超过 ceil，存储时确保区间有序
-        huijinSharesFloor: Number(Math.min(floorYi, ceilYi).toFixed(6)),
-        huijinSharesCeil: Number(Math.max(floorYi, ceilYi).toFixed(6)),
+        huijinSharesFloor: Number(Math.min(floorOutYi, ceilYi).toFixed(6)),
+        huijinSharesCeil: Number(Math.max(floorOutYi, ceilYi).toFixed(6)),
+        instCapYi: instCapYi != null ? Number(instCapYi.toFixed(6)) : null,
         isEstimated: true,
         estimateMethod: 'anchored' as const,
         netSubscriptionYi: s.netSubscriptionYi ?? null,

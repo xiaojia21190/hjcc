@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 const packageJson = await Bun.file(
-  `${import.meta.dir.replace(/\\scripts$/, '')}/package.json`,
+  `${import.meta.dir.replace(/[\\/]scripts$/, '')}/package.json`,
 ).json() as {
   scripts: Record<string, string>
 }

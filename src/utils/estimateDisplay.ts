@@ -83,7 +83,7 @@ export function estimateTooltip(
   if (!range) return '无可用占比区间'
   const parts = [
     `展示 ${range.point.toFixed(2)} 亿份（下界×2/3 + 上界×1/3）`,
-    `区间 ${range.floor.toFixed(2)}~${range.ceil.toFixed(2)} 亿份`,
+    `情景区间 ${range.floor.toFixed(2)}~${range.ceil.toFixed(2)} 亿份（非严格边界）`,
   ]
   if (valueYi != null && Number.isFinite(valueYi) && range.point > 0) {
     const px = valueYi / range.point
@@ -91,7 +91,7 @@ export function estimateTooltip(
       `估值约 ${valueYi.toFixed(2)}（${(range.floor * px).toFixed(2)}~${(range.ceil * px).toFixed(2)}）亿`,
     )
   }
-  parts.push('下界=份额变动全归因汇金；上界=披露占比不变')
+  parts.push('下界情景=份额变动全归因汇金；上界情景=披露占比不变；严格可推出范围仅 0~总份额')
   if (range.lowResolution) {
     parts.push(lowResolutionLabel(range)!)
   }

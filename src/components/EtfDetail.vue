@@ -17,6 +17,10 @@ const props = defineProps<{
 }>();
 
 const latestReport = computed(() => props.etf?.holderReports[0] ?? null);
+const latestStructure = computed(() => {
+  const list = props.etf?.holderStructure ?? [];
+  return list[list.length - 1] ?? null;
+});
 const latestScale = computed(() => {
   const history = props.etf?.scaleHistory ?? [];
   return history[history.length - 1] ?? null;
@@ -94,6 +98,10 @@ const pieOption = computed<EChartsCoreOption>(() => {
           持有人来源：{{ etf.source.holders }}
           <br />
           汇金展示口径：{{ etf.source.huijinEstimate || "仅展示持有人报告期披露" }}
+          <span v-if="latestStructure">
+            <br />
+            机构持有比例：{{ formatPct(latestStructure.instPct) }}（{{ latestStructure.date }}，汇金持仓硬上限）
+          </span>
           <span v-if="etf.source.holdersFromCache" class="cache-note">· 持有人接口限流，本次沿用 {{ etf.source.holdersFetchedAt?.slice(0, 10) || "上次" }} 成功快照</span>
           <span v-if="etf.source.holdersHistoryDeduplicated" class="cache-note">· 历史日期响应重复，已仅保留一份已验证快照</span>
         </p>

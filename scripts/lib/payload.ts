@@ -9,8 +9,12 @@ import type {
 
 /** 覆盖主线 480+60，再留约 60 日缓冲。 */
 export const NAV_KEEP_TRADING_DAYS = 600
-/** 东财净值每页 50 条；16 页约 800 个交易日，足够裁窗。 */
-export const NAV_FETCH_PAGES = 16
+/**
+ * 东财净值接口即使传 pageSize=50，实测每页最多只返回 20 条（2026-12 复核），
+ * 因此 16 页只有 320 个交易日（约 15 个月），480 日历史分位名不副实。
+ * 取 80 页 ≈ 1600 个交易日（约 6.4 年），可完整覆盖 480 日分位与标定窗口。
+ */
+export const NAV_FETCH_PAGES = 80
 
 export function navKeepFromDate(input: {
   navs: NavPoint[]

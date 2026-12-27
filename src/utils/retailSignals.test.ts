@@ -37,16 +37,21 @@ function scalePoint(date: string, totalYi: number, netSubYi: number | null): Sca
 function makeEtf(partial: {
   name: string
   dailyRatePct?: number
+  /** 末尾 tailDays 天改用此净申购率（用于制造冰点/高热分位） */
+  tailRatePct?: number
+  tailDays?: number
   shareTrend?: 'inflow' | 'outflow' | 'flat' | null
   withDisclosure?: boolean
   turnover?: { date: string; turnoverPct: number | null; amountYuan: number | null }[]
 }): EtfSnapshot {
   const dailyRatePct = partial.dailyRatePct ?? 0
+  const tailDays = partial.tailDays ?? 0
   const history: ScalePoint[] = []
   let total = 100
   history.push(scalePoint('2025-01-01', total, null))
   for (let i = 1; i < 300; i++) {
-    const netSub = (total * dailyRatePct) / 100
+    const rate = tailDays > 0 && i >= 300 - tailDays ? (partial.tailRatePct ?? dailyRatePct) : dailyRatePct
+    const netSub = (total * rate) / 100
     total = Number((total + netSub).toFixed(6))
     const month = String(Math.floor(i / 30) + 1).padStart(2, '0')
     const day = String((i % 30) + 1).padStart(2, '0')
@@ -231,20 +236,18 @@ describe('judgeRetailSentiment', () => {
     expect(r.temperatureLabel).toBe('样本不足')
   })
 
-  test('散户杀跌 + 汇金流入 = contrarian-bull 经典底部组合', () => {
-    const etfs = [
-      makeEtf({ name: '沪深300', dailyRatePct: -1, shareTrend: 'inflow' }),
-      makeEtf({ name: '上证50', dailyRatePct: -1, shareTrend: 'inflow' }),
-      makeEtf({ name: '中证500', dailyRatePct: -1, shareTrend: 'inflow' }),
-      makeEtf({ name: '中证1000', dailyRatePct: -1, shareTrend: 'inflow' }),
-    ]
+  test('散户杀跌 + 温度冰点 = contrarian-bull 情绪冰点', () => {
+    // 平时 0% 净申购，末 5 日每天 -1%：5 日累计 -5% 判杀跌，当前分位处于冰点
+    const mk = (name: string) =>
+      makeEtf({ name, dailyRatePct: 0, tailRatePct: -1, tailDays: 5, shareTrend: 'inflow' })
+    const etfs = [mk('沪深300'), mk('上证50'), mk('中证500'), mk('中证1000')]
     const r = judgeRetailSentiment(etfs)
     expect(r.mood).toBe('capitulating')
     expect(r.quadrant).toBe('contrarian-bull')
-    expect(r.quadrantLabel).toContain('底部')
+    expect(r.quadrantLabel).toContain('冰点')
   })
 
-  test('散户追涨 + 汇金持平 = contrarian-warn 拥挤警戒', () => {
+  test('散户追涨 + 温度高热 = contrarian-warn 拥挤警戒', () => {
     const etfs = [
       makeEtf({ name: '沪深300', dailyRatePct: 1, shareTrend: 'flat' }),
       makeEtf({ name: '上证50', dailyRatePct: 1, shareTrend: 'flat' }),
@@ -256,7 +259,7 @@ describe('judgeRetailSentiment', () => {
     expect(r.quadrant).toBe('contrarian-warn')
   })
 
-  test('汇金流入 + 散户也追涨 = 矛盾 unclear', () => {
+  test('象限不再看汇金估算方向：shareTrend=inflow 且追涨高温仍为 contrarian-warn', () => {
     const etfs = [
       makeEtf({ name: '沪深300', dailyRatePct: 1, shareTrend: 'inflow' }),
       makeEtf({ name: '上证50', dailyRatePct: 1, shareTrend: 'inflow' }),
@@ -265,7 +268,8 @@ describe('judgeRetailSentiment', () => {
     ]
     const r = judgeRetailSentiment(etfs)
     expect(r.mood).toBe('chasing')
-    expect(r.quadrant).toBe('unclear')
+    expect(r.quadrant).toBe('contrarian-warn')
+    expect(r.cautions.some((c) => c.includes('不做交叉归因'))).toBe(true)
   })
 
   test('平静市场 = calm 且 unclear', () => {

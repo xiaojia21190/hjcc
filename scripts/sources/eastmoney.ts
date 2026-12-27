@@ -2,6 +2,7 @@
 import { CATEGORIES, matchCategory } from '../../shared/categories'
 import type {
   EtfQuote,
+  HolderStructurePoint,
   MarketActiveCapPoint,
   NavPoint,
   ScalePoint,
@@ -471,11 +472,22 @@ export async function fetchTurnoverSnapshot(
   return out
 }
 
-/** 每类别选出规模最大的宽基 ETF */
+/**
+ * 每类别按规模选取前 N 只直接跟踪该指数的 ETF（默认 N=2，可用 MONITOR_TOP_N 覆盖）。
+ * 只取最大 1 只会漏掉汇金在同类其他 ETF（如 510310/159919/588080）的持仓，
+ * 导致"汇金合计"系统性低估；rank=0 为该类规模最大者（主监测）。
+ */
+export const MONITOR_TOP_N = Math.max(
+  1,
+  Math.min(5, Math.floor(Number(process.env.MONITOR_TOP_N ?? 2)) || 2),
+)
+
 export async function pickLargestPerCategory(universe: EtfQuote[]) {
   const picked: {
     category: (typeof CATEGORIES)[number]
     quote: EtfQuote
+    /** 0 = 该类规模最大（主监测），>0 为同类补充监测 */
+    rank: number
   }[] = []
 
   for (const cat of CATEGORIES) {
@@ -525,7 +537,7 @@ export async function pickLargestPerCategory(universe: EtfQuote[]) {
     }
 
     candidates.sort((a, b) => (b.marketCap ?? 0) - (a.marketCap ?? 0))
-    const best = candidates[0] ?? {
+    const fallback: EtfQuote = {
       code: cat.candidates[0],
       name: `${cat.name}ETF`,
       price: null,
@@ -534,8 +546,10 @@ export async function pickLargestPerCategory(universe: EtfQuote[]) {
       floatCap: null,
       market: cat.candidates[0].startsWith('15') ? 'SZ' : 'SH',
     }
-
-    picked.push({ category: cat, quote: best })
+    const top = candidates.length > 0 ? candidates.slice(0, MONITOR_TOP_N) : [fallback]
+    top.forEach((quote, rank) => {
+      picked.push({ category: cat, quote, rank })
+    })
   }
   return picked
 }
@@ -559,17 +573,68 @@ export async function fetchScaleHistory(code: string): Promise<ScalePoint[]> {
   const points: ScalePoint[] = []
   let match: RegExpExecArray | null
   while ((match = rowRe.exec(html))) {
+    const totalSharesYi = parseNumberYi(match[4]) ?? 0
+    // 定期规模里偶有「份额缺失记 0」的坏行（如 510300 2012-05-07），直接丢弃避免图上出现 0 份额
+    if (!(totalSharesYi > 0)) continue
     points.push({
       date: match[1],
       purchaseYi: parseNumberYi(match[2]),
       redeemYi: parseNumberYi(match[3]),
-      totalSharesYi: parseNumberYi(match[4]) ?? 0,
+      totalSharesYi,
       netAssetYi: parseNumberYi(match[5]) ?? 0,
       netAssetChangePct: parseNumberYi(match[6]),
       frequency: 'periodic',
       shareSource: 'eastmoney',
       netAssetEstimated: false,
     })
+  }
+  points.sort((a, b) => a.date.localeCompare(b.date))
+  return points
+}
+
+/**
+ * 基金定期报告披露的持有人结构（机构/个人/内部持有比例），
+ * 来源天天基金 FundArchivesDatas type=cyrjg，按报告期升序返回。
+ * 汇金系属于机构持有人 → 机构持有份额是汇金持仓的硬上限。
+ */
+export async function fetchHolderStructure(
+  code: string,
+): Promise<HolderStructurePoint[]> {
+  const url = `https://fundf10.eastmoney.com/FundArchivesDatas.aspx?type=cyrjg&code=${code}&rt=${Math.random()}`
+  const text = await fetchText(url, 'https://fundf10.eastmoney.com/')
+  return parseHolderStructure(text)
+}
+
+/** 解析天天基金 type=cyrjg 响应（独立导出便于单测）。 */
+export function parseHolderStructure(text: string): HolderStructurePoint[] {
+  // 响应形如 var apidata={ content:"<table>...</table>",arryear:[...],curyear:2026}
+  const m = text.match(/content:"([\s\S]*?)"\s*,\s*(?:arryear|summary|curyear)/)
+  const html = (m ? m[1]! : text)
+    .replace(/\\r\\n/g, '\n')
+    .replace(/\\"/g, '"')
+    .replace(/\\\//g, '/')
+  const pct = (s: string): number | null => {
+    const v = Number(s.replace('%', '').trim())
+    return Number.isFinite(v) ? v : null
+  }
+  const points: HolderStructurePoint[] = []
+  const rowRe = /<tr[^>]*>([\s\S]*?)<\/tr>/g
+  let rowMatch: RegExpExecArray | null
+  while ((rowMatch = rowRe.exec(html))) {
+    const cells = [...rowMatch[1]!.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((c) =>
+      c[1]!.replace(/<[^>]+>/g, '').trim(),
+    )
+    if (cells.length < 5) continue
+    const date = cells[0] ?? ''
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue
+    const instPct = pct(cells[1] ?? '')
+    const individualPct = pct(cells[2] ?? '')
+    const internalPct = pct(cells[3] ?? '')
+    const totalSharesYi = parseNumberYi(cells[4] ?? '')
+    if (instPct == null || individualPct == null || internalPct == null || totalSharesYi == null) {
+      continue
+    }
+    points.push({ date, instPct, individualPct, internalPct, totalSharesYi })
   }
   points.sort((a, b) => a.date.localeCompare(b.date))
   return points

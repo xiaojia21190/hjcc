@@ -45,7 +45,7 @@ const briefing = computed(() => {
         <p class="force-briefing-copy">{{ briefing.path }}</p>
       </div>
       <div v-if="briefing.intent">
-        <div class="insight-label">意图</div>
+        <div class="insight-label">总份额流向解读（不识别持有人）</div>
         <p class="force-briefing-copy">{{ briefing.intent }}</p>
       </div>
     </div>

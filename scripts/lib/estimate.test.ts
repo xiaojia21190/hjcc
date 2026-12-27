@@ -132,3 +132,32 @@ test('非 daily 点在锚点之后为 unavailable', () => {
   const result = buildHuijinEstimate(scale, [anchorReport(100e8, 50)], [navPt('2025-12-31', 1.5)])
   expect(result[1]!.estimateMethod).toBe('unavailable')
 })
+
+test('机构持有比例上限收紧 ceil，并记录 instCapYi', () => {
+  // 锚点披露 50% × 200 亿份；后续总份额跌到 100 亿份，机构持有比例 30% → 上限 30 亿份
+  const scale = [
+    dailyPoint('2025-12-31', 200, null),
+    dailyPoint('2026-06-30', 100, -100),
+  ]
+  const navs = [navPt('2025-12-31', 1), navPt('2026-06-30', 1)]
+  const structure = [
+    { date: '2025-12-31', instPct: 55, individualPct: 45, internalPct: 0, totalSharesYi: 200 },
+    { date: '2026-06-30', instPct: 30, individualPct: 70, internalPct: 0, totalSharesYi: 100 },
+  ]
+  const result = buildHuijinEstimate(scale, [anchorReport(100e8, 50)], navs, structure)
+  const p = result[1]!
+  // 无上限时 ceil = 100 × 50% = 50；机构上限 30 → ceil = 30
+  expect(p.huijinSharesCeil).toBeCloseTo(30, 4)
+  // floor 全归因赎回 = clamp(100-100,0,100)=0；展示值 = 0*2/3 + 30*1/3 = 10
+  expect(p.huijinSharesFloor).toBeCloseTo(0, 4)
+  expect(p.huijinShares).toBe(Math.round(10 * 1e8))
+  expect(p.instCapYi).toBeCloseTo(30, 4)
+})
+
+test('无机构结构数据时保持原区间', () => {
+  const scale = [dailyPoint('2025-12-31', 200, null), dailyPoint('2026-06-30', 100, -100)]
+  const navs = [navPt('2025-12-31', 1), navPt('2026-06-30', 1)]
+  const result = buildHuijinEstimate(scale, [anchorReport(100e8, 50)], navs)
+  expect(result[1]!.huijinSharesCeil).toBeCloseTo(50, 4)
+  expect(result[1]!.instCapYi).toBeNull()
+})

@@ -1,4 +1,5 @@
 import type { DashboardData, HolderReport, HuijinPosition } from '../shared/types'
+import { isHolderReportConsistent } from './lib/merge'
 
 const paths = ['data/dashboard.json', 'public/dashboard.json', 'dist/dashboard.json']
 const dashboards = await Promise.all(paths.map((path) => Bun.file(path).json() as Promise<DashboardData>))
@@ -13,9 +14,15 @@ const sorted = (values: string[]) => values.every((value, index) => index === 0 
 if (JSON.stringify(dashboards[0]) !== JSON.stringify(dashboards[1]) || JSON.stringify(dashboards[0]) !== JSON.stringify(dashboards[2])) {
   errors.push('dashboard JSON copies differ')
 }
-if (!unique(data.etfs.map((etf) => etf.category))) errors.push('duplicate ETF categories')
 if (!unique(data.etfs.map((etf) => etf.code))) errors.push('duplicate ETF codes')
-if (data.etfs.length !== data.categories.length) errors.push('ETF/category count mismatch')
+// 每个类别至少 1 只、且恰有 1 只主监测（isLargest=true）；同类可有多只补充监测
+for (const category of data.categories) {
+  const members = data.etfs.filter((etf) => etf.category === category.id)
+  if (members.length === 0) errors.push(`category ${category.id}: no ETF selected`)
+  const primary = members.filter((etf) => etf.isLargest)
+  if (primary.length !== 1) errors.push(`category ${category.id}: expected exactly 1 primary ETF, got ${primary.length}`)
+}
+if (data.etfs.length < data.categories.length) errors.push('ETF/category count mismatch')
 
 function auditReports(code: string, reports: HolderReport[]) {
   const dates = reports.map((report) => report.reportDate)
@@ -168,7 +175,8 @@ for (const etf of data.etfs) {
       const dailyPoint = etf.scaleHistory.find((scalePoint) => scalePoint.date === point.date && scalePoint.frequency === 'daily')
       const netSub = dailyPoint?.netSubscriptionYi ?? 0
       rawFloor = Math.max(0, Math.min(rawFloor + netSub, point.totalSharesYi))
-      const ceil = (point.totalSharesYi * anchorPct) / 100
+      const baseCeil = (point.totalSharesYi * anchorPct) / 100
+      const ceil = point.instCapYi != null ? Math.min(baseCeil, point.instCapYi) : baseCeil
       // 存储时确保区间有序：floor = min(rawFloor, ceil)
       const expectedStoredFloor = Math.min(rawFloor, ceil)
       if (point.huijinSharesFloor != null && Math.abs(point.huijinSharesFloor - expectedStoredFloor) > 0.000002) {
@@ -178,6 +186,28 @@ for (const etf of data.etfs) {
     }
   }
   if (etf.holderReports.length === 0) warnings.push(`${etf.code}: no holder reports`)
+  // 持有人报告反推总份额必须与官方定期总份额自洽（防新浪随机返回错期快照）
+  const periodicTotals = new Map(
+    etf.scaleHistory
+      .filter((point) => point.frequency !== 'daily' && point.totalSharesYi > 0)
+      .map((point) => [point.date, point.totalSharesYi]),
+  )
+  for (const report of etf.holderReports) {
+    const total = periodicTotals.get(report.reportDate)
+    if (total != null && !isHolderReportConsistent(report, total)) {
+      errors.push(`${etf.code} ${report.reportDate}: holder report inconsistent with official total shares`)
+    }
+  }
+  if (etf.navHistory.length < 480) {
+    warnings.push(`${etf.code}: navHistory only ${etf.navHistory.length} days (<480, style mainline percentile degraded)`)
+  }
+  for (const point of etf.huijinEstimateHistory) {
+    if (point.estimateMethod !== 'anchored' || point.instCapYi == null) continue
+    if (point.huijinSharesCeil != null && point.huijinSharesCeil > point.instCapYi + 0.000002) {
+      errors.push(`${etf.code} ${point.date}: ceil exceeds institutional holding cap`)
+      break
+    }
+  }
   if (etf.source.shareFetchGaps) {
     const g = etf.source.shareFetchGaps
     const parts: string[] = []
@@ -210,7 +240,15 @@ const totalHuijinMarketValue = data.etfs.reduce(
 if (Math.abs(totalHuijinMarketValue - (data.summary.totalHuijinMarketValue ?? 0)) > 0.01) errors.push('summary Huijin market value mismatch')
 const latestReportDate = data.etfs.map((etf) => etf.latestHuijin?.reportDate).filter((date): date is string => !!date).sort().at(-1) ?? null
 if (latestReportDate !== data.summary.latestReportDate) errors.push('summary latest report date mismatch')
-if (data.etfs.some((etf) => !etf.isLargest)) errors.push('selected ETF is not marked as category largest')
+if (data.summary.byReportDate) {
+  const grouped = data.summary.byReportDate.reduce((sum, bucket) => sum + bucket.marketValue, 0)
+  if (Math.abs(grouped - (data.summary.totalHuijinMarketValue ?? 0)) > 0.01) errors.push('summary byReportDate does not add up to total')
+}
+const sectorCoverage = data.sectorTrendQuality?.coverage ?? data.sectorTrend?.sectors.length ?? 0
+if (sectorCoverage < 60) warnings.push(`sector coverage ${sectorCoverage}/74 (<60, theme mainline degraded)`)
+if (data.sectorTrendQuality?.stale) warnings.push(`sector snapshot stale: ${data.sectorTrendQuality.warning ?? ''}`)
+const citicDays = new Set((data.citicPositionHistory ?? []).map((p) => p.date)).size
+if (citicDays > 0 && citicDays < 120) warnings.push(`citic position history only ${citicDays} trading days`)
 
 type ExternalKlineResponse = { data?: { klines?: string[] } | null }
 async function externalBars(secid: string) {

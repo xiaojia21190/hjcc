@@ -36,12 +36,12 @@ interface MainlinePanelView {
   empty: string
 }
 
-/** 各 ETF 最新日频总份额流向，仅作风格主线旁证（不能识别持有人）。 */
+/** 各 ETF 最新日频总份额流向，仅作风格主线旁证（不能识别持有人）。用代码作键，兼容同类多只 ETF。 */
 const styleFlows = computed(() => {
   const flows: Record<string, FlowDirection> = {}
   for (const etf of props.etfs) {
     const latest = [...etf.huijinEstimateHistory].reverse().find((p) => p.shareTrend)
-    if (latest?.shareTrend) flows[etf.category] = latest.shareTrend
+    if (latest?.shareTrend) flows[etf.code] = latest.shareTrend
   }
   return flows
 })
@@ -49,7 +49,7 @@ const styleFlows = computed(() => {
 const styleReport = computed<MainlineReport>(() =>
   evaluateMainline(
     props.etfs.map((etf) => ({
-      category: etf.category,
+      category: etf.code,
       categoryName: etf.categoryName,
       // 主线比较使用累计净值，避免 ETF 分红日的普通净值除息下跌制造假信号。
       points: etf.navHistory.map((point) => ({
@@ -68,6 +68,15 @@ const sectorReport = computed<MainlineReport | null>(() =>
       })
     : null,
 )
+
+/** 申万二级板块样本数；低于 60 只视为覆盖不足（与 72 只标定口径不可比）。 */
+const sectorScope = computed(() => {
+  const n = props.sectorTrend?.sectors.length ?? 0
+  if (n === 0) return '申万二级行业板块'
+  return n < 60
+    ? `申万二级行业板块 · 仅 ${n} 只 · 覆盖不足，结论不可与标定口径比较`
+    : `${n} 只申万二级行业板块`
+})
 
 function toPanel(
   key: string,
@@ -98,7 +107,7 @@ const panels = computed(() => [
   toPanel(
     'sector',
     '题材主线',
-    '申万二级行业板块',
+    sectorScope.value,
     sectorReport.value,
     '快照中暂无行业板块数据',
   ),

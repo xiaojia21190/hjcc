@@ -7,7 +7,6 @@ import type {
   MarginPoint,
   MarketActiveCapPoint,
 } from '../../shared/types'
-import { collectForceInputs } from './forceVerdictCollect'
 import { estimateRangeYi } from './estimateDisplay'
 import { percentileRank } from './stats'
 import {
@@ -56,9 +55,9 @@ export const MOOD_LABEL: Record<RetailMood, string> = {
 }
 
 export const QUADRANT_LABEL: Record<CrossQuadrant, string> = {
-  'contrarian-bull': '对手盘吸纳 · 经典底部组合',
-  'contrarian-warn': '拥挤追涨 · 警惕派发',
-  aligned: '同向而行 · 无反向信息',
+  'contrarian-bull': '情绪冰点 · 杀跌出清',
+  'contrarian-warn': '情绪高热 · 追涨拥挤',
+  aligned: '情绪与温度同向',
   unclear: '无法判断',
 }
 
@@ -167,24 +166,6 @@ function median(values: number[]): number | null {
     : sorted[mid]!
 }
 
-/** 汇金多数 tone：多数方向须严格大于其他两类。 */
-function majorityHuijinTone(
-  trends: ('inflow' | 'outflow' | 'flat' | null)[],
-): 'inflow' | 'outflow' | 'flat' | null {
-  let inflow = 0
-  let outflow = 0
-  let flat = 0
-  for (const trend of trends) {
-    if (trend === 'inflow') inflow += 1
-    else if (trend === 'outflow') outflow += 1
-    else if (trend === 'flat') flat += 1
-  }
-  if (inflow > outflow && inflow > flat) return 'inflow'
-  if (outflow > inflow && outflow > flat) return 'outflow'
-  if (flat > inflow && flat > outflow) return 'flat'
-  return null
-}
-
 /** mood 多数投票：chasing 与 capitulating 互斥，须严格过半。 */
 function majorityMood(moods: (RetailMood | null)[]): RetailMood {
   const valid = moods.filter((m): m is RetailMood => m != null)
@@ -196,25 +177,16 @@ function majorityMood(moods: (RetailMood | null)[]): RetailMood {
   return 'calm'
 }
 
-function crossQuadrant(
-  mood: RetailMood,
-  huijinTone: 'inflow' | 'outflow' | 'flat' | null,
-  temperature: string,
-): CrossQuadrant {
-  if (mood === 'calm') return 'unclear'
-  if (huijinTone === 'inflow') {
-    // 汇金增持 + 散户也追涨：矛盾，无反向结论；杀跌则是对手盘吸纳
-    return mood === 'capitulating' ? 'contrarian-bull' : 'unclear'
-  }
-  if (huijinTone === 'outflow') {
-    return mood === 'capitulating' ? 'aligned' : 'unclear'
-  }
-  // 汇金无多数方向：散户情绪需温度佐证才独立定案
-  if (mood === 'chasing' && (temperature === '高热' || temperature === '偏热')) {
-    return 'contrarian-warn'
-  }
+/**
+ * 情绪象限：只看「净申购率方向 × 温度」两个同源维度的极端组合，只描述情绪状态。
+ * 不再与「汇金方向」交叉——汇金估算方向由总份额净变化推导，与散户情绪同源，不是独立两方资金。
+ */
+function crossQuadrant(mood: RetailMood, temperature: string): CrossQuadrant {
   if (mood === 'capitulating' && (temperature === '冰点' || temperature === '偏冷')) {
     return 'contrarian-bull'
+  }
+  if (mood === 'chasing' && (temperature === '高热' || temperature === '偏热')) {
+    return 'contrarian-warn'
   }
   return 'unclear'
 }
@@ -222,31 +194,24 @@ function crossQuadrant(
 function quadrantDetail(
   quadrant: CrossQuadrant,
   mood: RetailMood,
-  huijinTone: 'inflow' | 'outflow' | 'flat' | null,
   temperature: string,
 ): string {
-  const toneText =
-    huijinTone === 'inflow'
-      ? '汇金估算份额流入'
-      : huijinTone === 'outflow'
-        ? '汇金估算份额流出'
-        : '汇金估算份额无多数方向'
   const moodText =
     mood === 'chasing'
       ? '宽基 ETF 边际资金持续净申购'
       : mood === 'capitulating'
         ? '宽基 ETF 边际资金持续净赎回'
         : '边际资金申赎平衡'
-  const base = `${moodText}（温度${temperature}），${toneText}`
+  const base = `${moodText}（温度${temperature}）`
   switch (quadrant) {
     case 'contrarian-bull':
-      return `${base}；反向解读：耐心钱在接情绪钱交出的筹码，历史底部常见组合。`
+      return `${base}；情绪冰点下的杀跌，仅描述情绪状态，不代表汇金动作。`
     case 'contrarian-warn':
-      return `${base}；反向解读：增量以情绪钱为主，高位放量需警惕派发。`
+      return `${base}；情绪高热下的追涨，仅描述拥挤度，不代表汇金动作。`
     case 'aligned':
-      return `${base}；两边同向，不提供对手盘信息。`
+      return `${base}；情绪与温度同向，无额外信息。`
     default:
-      return `${base}；信号互相矛盾或量级不足，不下反向结论。`
+      return `${base}；方向与温度未形成极端组合，不下结论。`
   }
 }
 
@@ -392,11 +357,10 @@ export function judgeRetailSentiment(
       )
     }
   }
-  const huijinTone = majorityHuijinTone(
-    collectForceInputs(etfs, []).etfs.map((e) => e.shareTrend),
-  )
-  const quadrant = crossQuadrant(mood, huijinTone, temperature)
+  const quadrant = crossQuadrant(mood, temperature)
   cautions.push('非汇金资金含机构、游资与散户，散户只是主要成分之一，不是全部')
+  // 汇金估算方向由总份额净变化推导，与散户情绪同源，不能当作独立两方做交叉
+  cautions.push('情绪象限只看净申购方向与温度两个同源维度；汇金方向与散户情绪同源于总份额序列，不做交叉归因')
   cautions.push('换手率历史自接入日起积累，分位在积累不足 30 日时不可用')
   cautions.push('两融是全市场口径，无法拆分到宽基 ETF 成分')
 
@@ -412,7 +376,7 @@ export function judgeRetailSentiment(
     marginBalanceChangePct5d: marginBalanceChange5d,
     quadrant,
     quadrantLabel: QUADRANT_LABEL[quadrant],
-    detail: quadrantDetail(quadrant, mood, huijinTone, temperature),
+    detail: quadrantDetail(quadrant, mood, temperature),
     etfs: rows,
     otherTotalYi,
     otherTotalChangePct5d,

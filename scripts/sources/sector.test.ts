@@ -145,7 +145,7 @@ describe('collectSectorBars', () => {
     expect(calls).toBe(2)
   })
 
-  test('连续失败达到上限即熔断，不再抓取剩余板块', async () => {
+  test('连续失败达到上限只中止首轮，剩余板块转入低速补抓', async () => {
     const many = Array.from({ length: 50 }, (_, i) => ({
       code: `BK${i}`,
       name: `板块${i}`,
@@ -159,10 +159,33 @@ describe('collectSectorBars', () => {
       },
       { ...NO_WAIT, failureStreakLimit: 5 },
     )
-    // 熔断后不进补抓轮，总调用次数就等于阈值
-    expect(calls).toBe(5)
+    // 首轮 5 次触发熔断，剩余 50 只（含已尝试失败与未尝试）全部进入补抓轮
+    expect(calls).toBe(5 + 50)
     expect(result.length).toBe(50)
     expect(result.every((sector) => sector.bars.length === 0)).toBe(true)
+  })
+
+  test('熔断跳过的板块在低速补抓轮成功时仍会入库', async () => {
+    const many = Array.from({ length: 10 }, (_, i) => ({
+      code: `BK${i}`,
+      name: `板块${i}`,
+    }))
+    const attempts = new Map<string, number>()
+    const result = await collectSectorBars(
+      many,
+      async (meta) => {
+        const n = (attempts.get(meta.code) ?? 0) + 1
+        attempts.set(meta.code, n)
+        // 前 3 只始终失败，触发熔断；其余 7 只首轮被跳过，补抓轮一次成功
+        if (Number(meta.code.slice(2)) < 3) return []
+        return oneBar
+      },
+      { ...NO_WAIT, failureStreakLimit: 3 },
+    )
+    expect(result.filter((sector) => sector.bars.length > 0).length).toBe(7)
+    // BK9 首轮未尝试，只在补抓轮调用一次
+    expect(attempts.get('BK9')).toBe(1)
+    expect(result.length).toBe(10)
   })
 
   test('零星失败不触发熔断——成功会重置连续计数', async () => {

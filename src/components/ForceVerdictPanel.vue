@@ -60,7 +60,9 @@ const gates = computed(() => {
       </div>
     </div>
 
-    <p v-if="verdict.intent" class="force-verdict-intent">{{ verdict.intent }}</p>
+    <p v-if="verdict.intent" class="force-verdict-intent">
+      <span class="muted">总份额流向解读（不识别持有人）：</span>{{ verdict.intent }}
+    </p>
     <p
       v-for="line in verdict.cautions"
       :key="line"

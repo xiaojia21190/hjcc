@@ -86,7 +86,7 @@ const rows = computed(() =>
       <div>
         <h2 id="retail-title">散户情绪反向</h2>
         <p class="muted">
-          宽基 ETF 边际申赎作非汇金资金情绪代理；净申购率 5 日累计与 250 日分位，再与汇金方向交叉
+          宽基 ETF 边际申赎作非汇金资金情绪代理；净申购率 5 日累计 × 250 日分位，只描述情绪状态（不与汇金方向交叉）
         </p>
       </div>
       <span class="pill">描述性结论</span>
@@ -94,14 +94,14 @@ const rows = computed(() =>
 
     <div class="force-verdict-grid retail-grid">
       <div class="force-verdict-primary" :data-quadrant="verdict.quadrant" role="status">
-        <div class="insight-label">反向象限</div>
+        <div class="insight-label">情绪象限</div>
         <div class="insight-value">{{ verdict.quadrantLabel }}</div>
         <div class="insight-detail muted">{{ verdict.detail }}</div>
       </div>
       <div class="force-verdict-gate" :data-mood="verdict.mood">
         <div class="insight-label">情绪方向</div>
         <div class="insight-value">{{ verdict.moodLabel }}</div>
-        <div class="insight-detail muted">六只宽基 5 日净申购率多数投票</div>
+        <div class="insight-detail muted">各监测 ETF 5 日净申购率多数投票</div>
       </div>
       <div class="force-verdict-gate" :data-hot="verdict.temperatureLabel">
         <div class="insight-label">申赎温度</div>
@@ -111,7 +111,7 @@ const rows = computed(() =>
       <div class="force-verdict-gate">
         <div class="insight-label">其他资金存量</div>
         <div class="insight-value">{{ otherTotalText }}</div>
-        <div class="insight-detail muted">总份额 − 汇金估算，有披露的 ETF 合计</div>
+        <div class="insight-detail muted">总份额 − 汇金情景加权点估计（仅量级参考）</div>
       </div>
       <div class="force-verdict-gate" :data-hot="verdict.turnoverLabel">
         <div class="insight-label">交投温度</div>

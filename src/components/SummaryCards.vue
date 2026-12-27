@@ -74,7 +74,7 @@ const cards = computed(() => {
     estDateLabel
       ? `纳入 ${latestAnchored.length}/${props.etfs.length} 只 · 估算日 ${estDateLabel}`
       : null,
-    '偏向下界加权（2/3+1/3），非中值',
+    '情景加权 2/3 下界 + 1/3 上界（非区间、无标定）',
     lowResCount > 0 ? `${lowResCount} 只低分辨` : null,
     '不代表实际持仓',
   ].filter(Boolean)
@@ -83,7 +83,7 @@ const cards = computed(() => {
       label: '汇金最近披露合计估值',
       value: yuanToYi(props.totalMv ?? null),
       sub: props.latestReport
-        ? `最近报告期 ${props.latestReport} · 已披露 ${disclosures.length}/${props.etfs.length} 只`
+        ? `最近报告期 ${props.latestReport} · 时点值（按报告日净值）· 已披露 ${disclosures.length}/${props.etfs.length} 只`
         : '暂无汇金持仓披露',
       accent: 'gold',
     },
@@ -110,7 +110,7 @@ const cards = computed(() => {
       accent: 'blue',
     },
     {
-      label: '汇金估算持仓（加权点）',
+      label: '汇金估算持仓（情景加权）',
       value: latestAnchored.length > 0 ? formatYi(estTotalYi) : '—',
       sub: estimateSubParts.join(' · ') || '无估算锚点',
       accent: lowResCount > 0 ? 'red' : 'orange',
@@ -130,8 +130,10 @@ const cards = computed(() => {
     {
       label: `下次${countdown.window.kind}披露`,
       value: countdown.daysLeft > 0 ? `${countdown.daysLeft} 天` : '窗口内',
-      sub: `截止 ${countdown.window.deadline} · 报告期 ${countdown.window.reportDate}`,
-      accent: countdown.imminent ? 'red' : 'blue',
+      sub: countdown.overdue
+        ? `⚠ 应披露的 ${countdown.expectedReportDate} 报告期缺失（截止 ${countdown.expectedDeadline}）· 当前仍用 ${props.latestReport}`
+        : `截止 ${countdown.window.deadline} · 报告期 ${countdown.window.reportDate}`,
+      accent: countdown.overdue || countdown.imminent ? 'red' : 'blue',
     },
   ]
 })

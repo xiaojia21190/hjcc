@@ -11,6 +11,7 @@ import type {
   EtfSnapshot,
   MarketActiveCapPoint,
   MarketActiveCapQuality,
+  SectorTrendQuality,
   TurnoverPoint,
   CiticPositionPoint,
   CiticPositionQuality,
@@ -23,6 +24,7 @@ import { buildHuijinEstimate } from './lib/estimate'
 import {
   buildHuijinHistory,
   dedupeHolderReports,
+  isHolderReportConsistent,
   mergeOfficialPoints,
   mergeScaleHistory,
 } from './lib/merge'
@@ -35,6 +37,7 @@ import {
 import {
   fetchEtfUniverse,
   buildMarketActiveCapHistory,
+  fetchHolderStructure,
   fetchMarketActiveCapHistory,
   fetchNavHistory,
   fetchScaleHistory,
@@ -44,7 +47,7 @@ import {
 } from './sources/eastmoney'
 import { sleep } from './sources/http'
 import { mergeTurnoverHistory } from './lib/turnover'
-import { fetchSectorTrend } from './sources/sector'
+import { fetchSectorTrend, EXPECTED_SECTOR_COUNT, MIN_SECTOR_COUNT } from './sources/sector'
 import { fetchMarginHistory } from './sources/margin'
 import { fetchCiticPositionHistory, fetchCiticPositionHistoryCffex, unavailableCiticQuality } from './sources/citic'
 import { fetchAllHolderReports } from './sources/sina'
@@ -253,16 +256,46 @@ async function buildEtfSnapshot(
   previous?: EtfSnapshot,
   shareFetchGaps?: { sseFailedDates?: string[]; sseEmptyDates?: string[]; szseFailedRanges?: string[]; szseEmptyDates?: string[] },
   turnoverHistoryMerged?: TurnoverPoint[],
+  rank = 0,
 ): Promise<EtfSnapshot> {
   const code = quote.code
-  console.log(`\n→ ${category.name} ${code} ${quote.name}`)
+  // rank 0 为该类规模最大（主监测）；同类补充监测用「类别·代码」区分序列名
+  const displayName = rank === 0 ? category.name : `${category.name}·${code}`
+  console.log(`\n→ ${displayName} ${code} ${quote.name}`)
 
-  const [holderReportsFetched, scaleHistoryFetched, navHistoryFetched] =
+  // 先拿定期份额、净值与持有人结构：定期总份额是校验持有人报告是否自洽（反推总份额 vs 官方）
+  // 的依据；持有人结构的机构占比是汇金持仓的硬上限。
+  // 新浪 tabsdcyr 实测同一日期标签会随机返回不同报告期快照，必须过滤。
+  const [scaleHistoryFetched, navHistoryFetched, holderStructureFetched] =
     await Promise.all([
-      fetchAllHolderReports(code, 12),
       fetchScaleHistory(code),
       fetchNavHistory(code, NAV_FETCH_PAGES),
+      fetchHolderStructure(code).catch((e) => {
+        console.warn(`  holderStructure ${code} 抓取失败:`, e)
+        return []
+      }),
     ])
+  const periodicScaleHistory =
+    scaleHistoryFetched.length > 0
+      ? scaleHistoryFetched
+      : (previous?.scaleHistory ?? []).filter(
+          (point) => point.frequency !== 'daily',
+        )
+  const officialTotals = new Map<string, number>()
+  for (const point of periodicScaleHistory) {
+    if (point.totalSharesYi > 0 && !officialTotals.has(point.date)) {
+      officialTotals.set(point.date, point.totalSharesYi)
+    }
+  }
+  const { reports: holderReportsFetched, stats: holderStats } =
+    await fetchAllHolderReports(code, 12, (report) => {
+      const total = officialTotals.get(report.reportDate)
+      return total != null && isHolderReportConsistent(report, total)
+    })
+  const holderStructure =
+    holderStructureFetched.length > 0
+      ? holderStructureFetched
+      : previous?.holderStructure ?? []
 
   const holdersFromCache =
     holderReportsFetched.length === 0 && (previous?.holderReports.length ?? 0) > 0
@@ -273,12 +306,6 @@ async function buildEtfSnapshot(
   const holdersHistoryDeduplicated =
     holderReports.length < rawHolderReports.length ||
     previous?.source.holdersHistoryDeduplicated === true
-  const periodicScaleHistory =
-    scaleHistoryFetched.length > 0
-      ? scaleHistoryFetched
-      : (previous?.scaleHistory ?? []).filter(
-        (point) => point.frequency !== 'daily',
-      )
   const navHistory =
     navHistoryFetched.length > 0
       ? navHistoryFetched
@@ -290,7 +317,7 @@ async function buildEtfSnapshot(
   )
 
   console.log(
-    `  holders=${holderReports.length}${holdersFromCache ? ' (cache)' : ''} scale=${scaleHistory.length} daily=${officialDailyShares.length} nav=${navHistory.length}`,
+    `  holders=${holderReports.length}${holdersFromCache ? ' (cache)' : ''} scale=${scaleHistory.length} daily=${officialDailyShares.length} nav=${navHistory.length} structure=${holderStructure.length} validation=${JSON.stringify(holderStats)}`,
   )
 
   const disclosedHuijinHistory = buildHuijinHistory(holderReports, navHistory)
@@ -298,6 +325,7 @@ async function buildEtfSnapshot(
     scaleHistory,
     holderReports,
     navHistory,
+    holderStructure,
   )
   const huijinHistory = disclosedHuijinHistory
   const latestHuijin =
@@ -324,29 +352,31 @@ async function buildEtfSnapshot(
 
   return slimEtfSnapshot({
     category: category.id,
-    categoryName: category.name,
+    categoryName: displayName,
     code,
     name: quote.name,
     market: quote.market,
     quote,
-    isLargest: true,
+    isLargest: rank === 0,
     scaleHistory,
     navHistory,
     holderReports,
+    holderStructure,
     huijinHistory,
     latestHuijin,
     huijinEstimateHistory,
     turnoverHistory,
     source: {
       holders:
-        '新浪财经 FundPageInfoService.tabsdcyr（基金年报/半年报十大持有人）',
+        '新浪财经 FundPageInfoService.tabsdcyr（基金年报/半年报十大持有人），逐期用官方定期总份额反推校验',
       scale:
         '上交所/深交所 ETF 规模（每日总份额）+ 天天基金 FundArchivesDatas type=gmbd（定期净资产）',
       quote: '东方财富 push2 / push2delay clist 完整分页（按 ETF 总市值选取）',
       huijinEstimate:
-        '占比区间口径：下界从最近披露汇金份额起逐日累加交易所总份额净变化（份额变动全归因汇金）；上界维持最近披露汇金占比不变（被动等比例稀释）；展示值取区间加权（下界 2/3 + 上界 1/3）。趋势信号（份额流向、连续天数、5 日变化率）供方向参考。估算不代表汇金实际持仓。',
+        '情景口径：下界从最近披露汇金份额起逐日累加交易所总份额净变化（份额变动全归因汇金）；上界维持最近披露汇金占比不变，且不超过最近一期机构持有份额（天天基金 cyrjg）；展示值取情景加权（下界 2/3 + 上界 1/3）。两者是情景假设而非严格边界，估算不代表汇金实际持仓。',
       holdersFromCache,
       holdersHistoryDeduplicated,
+      holdersValidation: holderStats,
       holdersFetchedAt: holdersFromCache
         ? previous?.source.fetchedAt
         : new Date().toISOString(),
@@ -549,18 +579,25 @@ async function main() {
     if (fetched.length > 0 || citicPositionHistory.length === 0) {
       citicPositionHistory = fetched
     }
+    const citicDays = new Set(citicPositionHistory.map((p) => p.date)).size
+    const historyStart = citicPositionHistory[0]?.date ?? null
     citicPositionQuality = {
       source: tushareToken ? 'tushare' : 'cffex',
       asOf: citicPositionHistory.at(-1)?.date ?? null,
-      warning: null,
+      warning:
+        citicDays > 0 && citicDays < 120
+          ? `历史仅 ${citicDays} 个交易日（${historyStart} 起），长周期对比不可用`
+          : null,
+      historyStart,
     }
-    console.log(`中信会员持仓 ${citicPositionHistory.length} 条，截止 ${citicPositionQuality.asOf}`)
+    console.log(`中信会员持仓 ${citicPositionHistory.length} 条，截止 ${citicPositionQuality.asOf}，起点 ${historyStart}`)
   } catch (error) {
     const warning = error instanceof Error ? error.message : String(error)
     citicPositionQuality = {
       source: citicPositionHistory.length > 0 ? 'cache' : 'unavailable',
       asOf: citicPositionHistory.at(-1)?.date ?? null,
       warning: `本次抓取失败：${warning}`,
+      historyStart: citicPositionHistory[0]?.date ?? null,
     }
     console.warn('中信会员持仓抓取失败，沿用上次快照', error)
   }
@@ -569,13 +606,46 @@ async function main() {
   // 发起，否则叠加的请求量会触发东财域名级限流，把 0AMV 一起拖失败。
   console.log('抓取行业板块日线…')
   const sectorTrendFetched = await fetchSectorTrend()
-  // 抓取失败时沿用上次快照，避免题材主线判定因单次网络故障整体消失
-  const sectorTrend = sectorTrendFetched ?? previous?.sectorTrend ?? null
+  // 抓取失败时沿用上次快照，避免题材主线判定因单次网络故障整体消失；
+  // 抓到了但覆盖不足（如熔断后只入库十几只）同样沿用上次更完整的快照，
+  // 否则 16 只板块算出的分化度/龙头会被当成 72 只口径的结论展示。
+  let sectorTrend = sectorTrendFetched ?? previous?.sectorTrend ?? null
+  let sectorStale = false
+  if (
+    sectorTrendFetched &&
+    previous?.sectorTrend &&
+    sectorTrendFetched.sectors.length < MIN_SECTOR_COUNT &&
+    previous.sectorTrend.sectors.length > sectorTrendFetched.sectors.length
+  ) {
+    console.warn(
+      `行业板块仅 ${sectorTrendFetched.sectors.length} 只（< ${MIN_SECTOR_COUNT}），沿用上次更完整的 ${previous.sectorTrend.sectors.length} 只快照`,
+    )
+    sectorTrend = previous.sectorTrend
+    sectorStale = true
+  } else if (!sectorTrendFetched && previous?.sectorTrend) {
+    sectorStale = true
+  }
+  const sectorCoverage = sectorTrend?.sectors.length ?? 0
+  const sectorTrendQuality: SectorTrendQuality = {
+    fetchedAt: sectorTrend?.fetchedAt ?? null,
+    coverage: sectorCoverage,
+    expected: EXPECTED_SECTOR_COUNT,
+    stale: sectorStale,
+    warning: sectorStale
+      ? `板块抓取失败或覆盖不足，沿用 ${sectorTrend?.fetchedAt?.slice(0, 10) ?? '上次'} 的 ${sectorCoverage}/${EXPECTED_SECTOR_COUNT} 只快照`
+      : sectorCoverage < MIN_SECTOR_COUNT
+        ? `板块仅入库 ${sectorCoverage}/${EXPECTED_SECTOR_COUNT} 只，题材主线结论不可与标定口径比较`
+        : null,
+  }
+  console.log(
+    `行业板块质量: coverage=${sectorCoverage}/${EXPECTED_SECTOR_COUNT} stale=${sectorStale}` +
+      (sectorTrendQuality.warning ? ` warning=${sectorTrendQuality.warning}` : ''),
+  )
 
   const picked = await pickLargestPerCategory(universe)
   for (const p of picked) {
     console.log(
-      `  选中 ${p.category.name}: ${p.quote.code} ${p.quote.name} 市值=${((p.quote.marketCap ?? 0) / 1e8).toFixed(2)} 亿`,
+      `  选中 ${p.rank === 0 ? '主监测' : `补充#${p.rank}`} ${p.category.name}: ${p.quote.code} ${p.quote.name} 市值=${((p.quote.marketCap ?? 0) / 1e8).toFixed(2)} 亿`,
     )
   }
 
@@ -627,6 +697,7 @@ async function main() {
             ? [turnoverSnapshot.get(p.quote.code)!]
             : [],
         ),
+        p.rank,
       )
       etfs.push(snap)
       await sleep(300)
@@ -637,9 +708,19 @@ async function main() {
 
   let totalMv: number | null = 0
   let latestReport: string | null = null
+  const mvByReport = new Map<string, { marketValue: number; etfCount: number }>()
   for (const e of etfs) {
     if (e.latestHuijin?.marketValue != null && totalMv != null) {
       totalMv += e.latestHuijin.marketValue
+    }
+    if (e.latestHuijin?.marketValue != null) {
+      const bucket = mvByReport.get(e.latestHuijin.reportDate) ?? {
+        marketValue: 0,
+        etfCount: 0,
+      }
+      bucket.marketValue += e.latestHuijin.marketValue
+      bucket.etfCount += 1
+      mvByReport.set(e.latestHuijin.reportDate, bucket)
     }
     if (
       e.latestHuijin &&
@@ -649,6 +730,9 @@ async function main() {
       latestReport = e.latestHuijin.reportDate
     }
   }
+  const byReportDate = [...mvByReport.entries()]
+    .map(([reportDate, bucket]) => ({ reportDate, ...bucket }))
+    .sort((a, b) => a.reportDate.localeCompare(b.reportDate))
 
   const latestActiveCap = marketActiveCapHistory.at(-1)
 
@@ -664,8 +748,10 @@ async function main() {
     citicPositionHistory,
     citicPositionQuality,
     sectorTrend,
+    sectorTrendQuality,
     summary: {
       totalHuijinMarketValue: totalMv,
+      byReportDate,
       latestActiveCapYi: latestActiveCap?.activeCapYi ?? null,
       latestActiveCapDate: latestActiveCap?.date ?? null,
       etfCount: etfs.length,

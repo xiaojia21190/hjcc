@@ -6,6 +6,7 @@ export type IndexCategory =
   | 'csi1000'
   | 'chinext'
   | 'star50'
+  | 'csiA500'
 
 export interface CategoryMeta {
   id: IndexCategory
@@ -84,6 +85,22 @@ export interface NavPoint {
   changePct: number | null
 }
 
+/**
+ * 基金定期报告披露的持有人结构（天天基金 FundArchivesDatas type=cyrjg）。
+ * 汇金系属于机构持有人，因此「机构持有份额」是汇金持仓的硬上限，可用于收窄估算区间与交叉校验。
+ */
+export interface HolderStructurePoint {
+  date: string
+  /** 机构持有比例 % */
+  instPct: number
+  /** 个人持有比例 % */
+  individualPct: number
+  /** 内部持有比例 % */
+  internalPct: number
+  /** 期末总份额（亿份） */
+  totalSharesYi: number
+}
+
 export interface HuijinPosition {
   reportDate: string
   shares: number
@@ -115,8 +132,10 @@ export interface HuijinEstimatePoint {
   unavailableReason?: string
   /** 占比区间下界（份额变动全归因汇金，悲观侧），亿份。仅 anchored 点。 */
   huijinSharesFloor?: number | null
-  /** 占比区间上界（汇金占比不变，被动稀释，乐观侧），亿份。仅 anchored 点。 */
+  /** 占比区间上界（汇金占比不变，且不超过机构持有份额），亿份。仅 anchored 点。 */
   huijinSharesCeil?: number | null
+  /** 当日机构持有份额上限（亿份）；无持有人结构数据时为 null。仅 anchored 点。 */
+  instCapYi?: number | null
   /** 当日总份额相对前一交易日的方向（仅 anchored 估算点填充） */
   shareTrend?: 'inflow' | 'outflow' | 'flat'
   /** 连续同向天数（含当日，仅 anchored 估算点填充） */
@@ -196,6 +215,21 @@ export interface CiticPositionQuality {
   source: CiticPositionDataSource
   asOf: string | null
   warning: string | null
+  /** 历史序列起点（首个有数据的交易日）；过短时在面板提示 */
+  historyStart?: string | null
+}
+
+/** 行业板块快照的覆盖与时效状态。 */
+export interface SectorTrendQuality {
+  /** 快照实际抓取时间（沿用旧快照时为旧时间） */
+  fetchedAt: string | null
+  /** 实际入库板块数 */
+  coverage: number
+  /** 申万二级应有板块数（实测 74） */
+  expected: number
+  /** true 表示本次抓取失败或覆盖不足，沿用上次快照 */
+  stale: boolean
+  warning: string | null
 }
 
 /** 持有人报告期事件；不是公告发布日期。 */
@@ -239,6 +273,8 @@ export interface EtfSnapshot {
   /** 场内换手率历史（每日快照积累，无历史回填） */
   turnoverHistory: TurnoverPoint[]
   holderReports: HolderReport[]
+  /** 定期报告披露的持有人结构（机构占比）；无数据时为空数组 */
+  holderStructure?: HolderStructurePoint[]
   huijinHistory: HuijinPosition[]
   latestHuijin: HuijinPosition | null
   /** ETF 规模日期与汇金持仓的对齐序列：披露日为正式披露，最后披露期之后为份额锚定估算。 */
@@ -252,6 +288,11 @@ export interface EtfSnapshot {
     holdersFromCache?: boolean
     holdersFetchedAt?: string
     holdersHistoryDeduplicated?: boolean
+    /** 新浪持有人抓取的自校验统计：最新一期重试次数、因与官方总份额不符被丢弃的份数 */
+    holdersValidation?: {
+      latestAttempts: number
+      droppedInconsistent: number
+    }
     /** 交易所日频份额抓取缺口（重试用尽仍失败的日期/区间），非空表示有数据缺口 */
     shareFetchGaps?: {
       sseFailedDates?: string[]
@@ -282,9 +323,13 @@ export interface DashboardData {
   marketActiveCapQuality?: MarketActiveCapQuality
   /** 行业板块日线矩阵；抓取失败时为 null，题材主线判定随之降级。 */
   sectorTrend: SectorTrendData | null
+  /** 行业板块快照的覆盖与时效状态（旧快照可能没有此字段）。 */
+  sectorTrendQuality?: SectorTrendQuality
   summary: {
     /** 各 ETF 最近一期汇金披露份额按报告日附近净值计算的合计估值（元）。 */
     totalHuijinMarketValue: number | null
+    /** 按报告期分组的汇金披露估值合计（元），避免不同报告期混加。 */
+    byReportDate?: { reportDate: string; marketValue: number; etfCount: number }[]
     /** 最新市场 0AMV 活筹指数估算值（亿元）。 */
     latestActiveCapYi: number | null
     latestActiveCapDate: string | null

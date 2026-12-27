@@ -47,6 +47,32 @@ export function daysUntil(todayIso: string, deadline: string): number {
   return Math.max(0, Math.round((end - today) / 86400000))
 }
 
+/**
+ * 给定"今天"，返回最近一个已过强制披露截止日的报告期。
+ * 即按法规此刻应该已经能拿到的最新一期（如 9 月时应为当年 06-30 半年报）。
+ */
+export function latestDueReportPeriod(todayIso: string): DisclosureWindow | null {
+  const year = Number(todayIso.slice(0, 4))
+  if (!Number.isFinite(year) || year <= 0) return null
+  const candidates: DisclosureWindow[] = []
+  for (const yr of [year - 1, year, year + 1]) {
+    candidates.push({
+      reportDate: `${yr - 1}-12-31`,
+      deadline: `${yr}-04-30`,
+      kind: '年报',
+    })
+    candidates.push({
+      reportDate: `${yr}-06-30`,
+      deadline: `${yr}-08-31`,
+      kind: '半年报',
+    })
+  }
+  const due = candidates
+    .filter((w) => w.deadline <= todayIso)
+    .sort((a, b) => a.reportDate.localeCompare(b.reportDate))
+  return due.at(-1) ?? null
+}
+
 export interface DisclosureCountdown {
   window: DisclosureWindow
   daysLeft: number
@@ -54,6 +80,12 @@ export interface DisclosureCountdown {
   latestReport: string | null
   /** 距下次窗口截止是否 ≤ 30 天（高亮提示） */
   imminent: boolean
+  /** 按法规此刻应已可获取的最新报告期；无则为 null */
+  expectedReportDate: string | null
+  /** 该应披露报告期的截止日 */
+  expectedDeadline: string | null
+  /** 数据里的 latestReport 落后于应披露报告期（如缺了半年报），需明确告警 */
+  overdue: boolean
 }
 
 export function disclosureCountdown(
@@ -62,10 +94,18 @@ export function disclosureCountdown(
 ): DisclosureCountdown {
   const window = nextDisclosureWindow(todayIso)
   const daysLeft = daysUntil(todayIso, window.deadline)
+  const expected = latestDueReportPeriod(todayIso)
+  const overdue =
+    latestReport != null &&
+    expected != null &&
+    latestReport < expected.reportDate
   return {
     window,
     daysLeft,
     latestReport,
     imminent: daysLeft <= 30,
+    expectedReportDate: expected?.reportDate ?? null,
+    expectedDeadline: expected?.deadline ?? null,
+    overdue,
   }
 }
