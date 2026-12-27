@@ -124,9 +124,72 @@ export async function fetchEtfUniverse(): Promise<EtfQuote[]> {
     )
     return universe
   } catch (e) {
-    console.warn('push2 行情列表失败，改用候选代码逐个查询', e)
+    console.warn('push2 行情列表失败，改用新浪 ETF 列表备用源', e)
+    try {
+      const sina = await fetchEtfUniverseFromSina()
+      if (sina.length > 0) {
+        console.log(`新浪 ETF 列表备用源返回 ${sina.length} 只`)
+        return sina
+      }
+    } catch (sinaError) {
+      console.warn('新浪 ETF 列表备用源也不可用', sinaError)
+    }
     return fetchQuotesByCandidates()
   }
+}
+
+/**
+ * 新浪 ETF 列表备用源（push2 clist 被限流/封禁时使用）。
+ * 字段：trade=现价、changepercent=涨跌幅%、mktcap/nmc=总市值/流通市值（万元）、
+ * amount=成交额（元）、turnoverratio=换手率%。分页 num=100，实测约 1762 只。
+ */
+export async function fetchEtfUniverseFromSina(): Promise<EtfQuote[]> {
+  const base =
+    'https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/Market_Center.getHQNodeData'
+  const out: EtfQuote[] = []
+  for (let page = 1; page <= 30; page++) {
+    const url = `${base}?page=${page}&num=100&sort=symbol&asc=1&node=etf_hq_fund`
+    const rows = await fetchJson<
+      {
+        symbol?: string
+        code?: string
+        name?: string
+        trade?: string | number
+        changepercent?: string | number
+        amount?: string | number
+        mktcap?: string | number
+        nmc?: string | number
+        turnoverratio?: string | number
+      }[]
+    >(url, 'https://finance.sina.com.cn/')
+    if (!Array.isArray(rows) || rows.length === 0) break
+    for (const row of rows) {
+      const code = String(row.code ?? '').trim()
+      if (!/^\d{6}$/.test(code)) continue
+      const num = (v: unknown): number | null => {
+        const n = Number(v)
+        return v === '' || v == null || !Number.isFinite(n) ? null : n
+      }
+      const price = num(row.trade)
+      const mktcapWan = num(row.mktcap)
+      const nmcWan = num(row.nmc)
+      const symbol = String(row.symbol ?? '')
+      out.push({
+        code,
+        name: String(row.name ?? ''),
+        price: price != null && price > 0 ? price : null,
+        changePct: num(row.changepercent),
+        marketCap: mktcapWan != null && mktcapWan > 0 ? mktcapWan * 1e4 : null,
+        floatCap: nmcWan != null && nmcWan > 0 ? nmcWan * 1e4 : null,
+        market: symbol.startsWith('sz') || code.startsWith('15') || code.startsWith('16') ? 'SZ' : 'SH',
+        turnoverPct: num(row.turnoverratio),
+        amountYuan: num(row.amount),
+      })
+    }
+    if (rows.length < 100) break
+    await sleep(80)
+  }
+  return out
 }
 
 // ---------- 沪深市场 0AMV 活筹指数（公开公式估算）----------

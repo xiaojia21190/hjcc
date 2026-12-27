@@ -146,12 +146,14 @@ export async function collectSectorBars(
   }
 
   const out: RawSector[] = list.map((meta) => ({ ...meta, bars: [] }))
+  const attempted = new Set<string>()
   let streak = 0
   let aborted = false
   for (const [index, sector] of out.entries()) {
     if (index > 0) await sleep(interval)
     // 首轮失败不打印，留给补抓轮定论，避免同一板块刷两条告警
     sector.bars = await attempt(sector, true)
+    attempted.add(sector.code)
     streak = sector.bars.length > 0 ? 0 : streak + 1
     if (streak >= streakLimit) {
       // 熔断只中止首轮快速轮，剩余板块留空并转入下面的低速补抓轮：
@@ -166,11 +168,23 @@ export async function collectSectorBars(
 
   const pending = out.filter((sector) => sector.bars.length === 0)
   if (pending.length === 0) return out
+  // 补抓顺序：首轮未尝试过的板块优先，之前失败过的排后面，
+  // 避免「持续失败的老面孔」在补抓轮一上来就触发熔断、把没试过的板块再次跳过。
+  pending.sort((a, b) => Number(attempted.has(a.code)) - Number(attempted.has(b.code)))
 
   console.log(`  ${pending.length} 只板块${aborted ? '（含熔断跳过）' : ''}首轮无数据，低速补抓…`)
+  let retryStreak = 0
   for (const [index, sector] of pending.entries()) {
     if (index > 0) await sleep(retryInterval)
     sector.bars = await attempt(sector, false)
+    retryStreak = sector.bars.length > 0 ? 0 : retryStreak + 1
+    if (retryStreak >= streakLimit) {
+      // 补抓轮同样熔断：日线接口整体不可用时，避免 70+ 只 × 每次超时把抓取拖到几小时
+      console.warn(
+        `  补抓轮连续 ${retryStreak} 只板块无数据，判定日线接口不可用，中止补抓（剩余 ${pending.length - index - 1} 只）`,
+      )
+      break
+    }
   }
   const stillEmpty = out.filter((sector) => sector.bars.length === 0).length
   if (stillEmpty > 0) console.warn(`  补抓后仍有 ${stillEmpty} 只板块无数据`)

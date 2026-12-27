@@ -145,7 +145,7 @@ describe('collectSectorBars', () => {
     expect(calls).toBe(2)
   })
 
-  test('连续失败达到上限只中止首轮，剩余板块转入低速补抓', async () => {
+  test('连续失败达到上限只中止首轮，剩余板块转入低速补抓（补抓轮同样熔断）', async () => {
     const many = Array.from({ length: 50 }, (_, i) => ({
       code: `BK${i}`,
       name: `板块${i}`,
@@ -159,8 +159,8 @@ describe('collectSectorBars', () => {
       },
       { ...NO_WAIT, failureStreakLimit: 5 },
     )
-    // 首轮 5 次触发熔断，剩余 50 只（含已尝试失败与未尝试）全部进入补抓轮
-    expect(calls).toBe(5 + 50)
+    // 首轮 5 次熔断；补抓轮持续失败再 5 次熔断，不会把 50 只全部重试一遍
+    expect(calls).toBe(5 + 5)
     expect(result.length).toBe(50)
     expect(result.every((sector) => sector.bars.length === 0)).toBe(true)
   })
@@ -188,7 +188,7 @@ describe('collectSectorBars', () => {
     expect(result.length).toBe(10)
   })
 
-  test('零星失败不触发熔断——成功会重置连续计数', async () => {
+  test('零星失败不触发首轮熔断——成功会重置连续计数；补抓轮持续失败达上限则中止', async () => {
     const many = Array.from({ length: 12 }, (_, i) => ({
       code: `BK${i}`,
       name: `板块${i}`,
@@ -203,8 +203,28 @@ describe('collectSectorBars', () => {
       },
       { ...NO_WAIT, failureStreakLimit: 3 },
     )
-    // 12 只全部抓完（未熔断），另有 6 只进入补抓轮
-    expect(firstRound).toBe(12 + 6)
+    // 首轮 12 只全部抓完（未熔断）；补抓轮 6 只奇数编号始终失败，连续 3 只后中止
+    expect(firstRound).toBe(12 + 3)
     expect(result.length).toBe(12)
+    expect(result.filter((sector) => sector.bars.length > 0).length).toBe(6)
+  })
+
+  test('日线接口整体不可用时，首轮与补抓轮都按连续失败上限快速中止', async () => {
+    const many = Array.from({ length: 30 }, (_, i) => ({
+      code: `BK${i}`,
+      name: `板块${i}`,
+    }))
+    let calls = 0
+    const result = await collectSectorBars(
+      many,
+      async () => {
+        calls += 1
+        return []
+      },
+      { ...NO_WAIT, failureStreakLimit: 4 },
+    )
+    // 首轮 4 次熔断 + 补抓轮 4 次熔断，不会尝试完全部 30 只
+    expect(calls).toBe(8)
+    expect(result.every((sector) => sector.bars.length === 0)).toBe(true)
   })
 })

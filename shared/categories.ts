@@ -35,7 +35,8 @@ export const CATEGORIES: CategoryMeta[] = [
     name: '创业板',
     shortName: '创业板',
     keywords: ['创业板'],
-    candidates: ['159915', '159952', '159977', '159949'],
+    // 159949 跟踪创业板50指数而非创业板指，不应作为同类补充监测
+    candidates: ['159915', '159952', '159977'],
   },
   {
     id: 'star50',

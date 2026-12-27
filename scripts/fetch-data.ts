@@ -65,6 +65,8 @@ try {
 } catch {
   console.log('tdx 模块不可用（node-tdx-market 未安装），0AMV 与换手率回填将降级东财')
 }
+/** 通达信服务器可达性：0AMV 主源失败后置 false，后续每只 ETF 的换手率回填不再重复等超时 */
+let tdxAvailable = Boolean(tdxModule)
 
 const ROOT = join(import.meta.dir, '..')
 const DATA_DIR = join(ROOT, 'data')
@@ -339,7 +341,7 @@ async function buildEtfSnapshot(
   // 优先级：tdx 回填覆盖旧积累与当日快照（统一 tdx 口径，避免新旧换手率口径混用）；
   // mergeTurnoverHistory 后者覆盖前者。tdx 不可达时 tdxBackfill 为空，
   // 退化为原 turnoverHistoryMerged，与改动前行为一致。
-  const tdxBackfill = tdxModule
+  const tdxBackfill = tdxModule && tdxAvailable
     ? await tdxModule.fetchTdxTurnoverBackfill(
         code,
         scaleHistory.map((p) => ({ date: p.date, totalSharesYi: p.totalSharesYi })),
@@ -418,6 +420,7 @@ export async function resolveMarketActiveCapHistory(
       }
     } catch (error) {
       // tdx 不可达（CI / 网络受限）属预期，降级东财而非告警
+      tdxAvailable = false
       console.log('tdx 0AMV 主源不可用，降级东财历史日线:', error instanceof Error ? error.message : error)
     }
   }
