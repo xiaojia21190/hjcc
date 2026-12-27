@@ -27,7 +27,9 @@ if (data.etfs.length < data.categories.length) errors.push('ETF/category count m
 function auditReports(code: string, reports: HolderReport[]) {
   const dates = reports.map((report) => report.reportDate)
   if (!unique(dates)) errors.push(`${code}: duplicate holder report dates`)
-  if (!sorted(dates)) errors.push(`${code}: holder report dates not strictly sorted`)
+  // holderReports 按报告期降序存储（最新在前，前端取 [0] 为最新一期）
+  const descending = dates.every((date, index) => index === 0 || dates[index - 1]! > date)
+  if (!descending) errors.push(`${code}: holder report dates not strictly descending (latest first)`)
   for (const report of reports) {
     if (!report.holders.every((holder) => finite(holder.shares) && holder.shares >= 0 && finite(holder.percent) && holder.percent >= 0)) {
       errors.push(`${code} ${report.reportDate}: invalid holder row`)
