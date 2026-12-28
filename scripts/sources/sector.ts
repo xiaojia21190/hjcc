@@ -1,4 +1,6 @@
 // ---------- 行业板块日线（东财板块 push2 / push2his）----------
+import { spawn } from 'child_process'
+import { join } from 'path'
 import type { SectorSeries, SectorTrendData } from '../../shared/types'
 import { fetchMarketBars, type MarketBar } from './eastmoney'
 import { fetchJson, sleep } from './http'
@@ -266,7 +268,87 @@ export async function fetchSectorTrend(): Promise<SectorTrendData | null> {
       fetchedAt: new Date().toISOString(),
     }
   } catch (error) {
-    console.warn('行业板块日线抓取失败，题材主线判定将降级', error)
+    console.warn('东财行业板块日线抓取失败，尝试申万二级指数备用源', error)
+    const sw = await fetchSwSectorTrend()
+    if (sw) {
+      console.log(
+        `行业板块备用源（申万二级指数）: ${sw.sectors.length} 只 × ${sw.dates.length} 个交易日`,
+      )
+      return sw
+    }
+    console.warn('行业板块备用源也不可用，题材主线判定将降级')
     return null
   }
+}
+
+const SW_SECTOR_SCRIPT = join(import.meta.dir, 'sw_sector.py')
+const SW_SECTOR_TIMEOUT_MS = 240_000
+
+/**
+ * 申万二级行业指数备用源（akshare / 申万宏源官方指数，124 只）。
+ * 东财 push2/push2his 被限流时启用，保证题材主线仍有完整横截面。
+ */
+export async function fetchSwSectorTrend(): Promise<SectorTrendData | null> {
+  const python = process.env.SECTOR_PYTHON?.trim() || 'python3'
+  return new Promise((resolve) => {
+    const child = spawn(python, [SW_SECTOR_SCRIPT, '--days', String(TREND_DAYS)], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    let stdout = ''
+    let stderr = ''
+    let settled = false
+    const timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      child.kill('SIGKILL')
+      console.warn('申万板块备用源超时')
+      resolve(null)
+    }, SW_SECTOR_TIMEOUT_MS)
+    child.stdout.on('data', (chunk) => {
+      stdout += String(chunk)
+    })
+    child.stderr.on('data', (chunk) => {
+      stderr += String(chunk)
+    })
+    child.on('error', (err) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      console.warn('申万板块备用源启动失败', err)
+      resolve(null)
+    })
+    child.on('close', (code) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      if (code !== 0) {
+        console.warn('申万板块备用源失败', stderr.slice(-300))
+        resolve(null)
+        return
+      }
+      try {
+        const parsed = JSON.parse(stdout) as {
+          dates?: string[]
+          sectors?: { code: string; name: string; closes: number[] }[]
+          source?: string
+          fetchedAt?: string
+        }
+        if (!parsed.dates?.length || !parsed.sectors?.length) {
+          resolve(null)
+          return
+        }
+        resolve({
+          dates: parsed.dates,
+          sectors: parsed.sectors,
+          source:
+            `${parsed.source ?? '申万二级行业指数（akshare 备用源）'}；` +
+            `N=${parsed.sectors.length}，与东财 74 只口径不同，题材主线阈值未按该口径重新标定`,
+          fetchedAt: parsed.fetchedAt ?? new Date().toISOString(),
+        })
+      } catch (e) {
+        console.warn('申万板块备用源解析失败', e)
+        resolve(null)
+      }
+    })
+  })
 }

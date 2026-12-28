@@ -21,6 +21,29 @@ const latestStructure = computed(() => {
   const list = props.etf?.holderStructure ?? [];
   return list[list.length - 1] ?? null;
 });
+/** 最近两期披露的汇金份额/占比/估值变化（仅当有 >=2 期真实披露时展示） */
+const disclosureDelta = computed(() => {
+  const history = props.etf?.huijinHistory ?? [];
+  if (history.length < 2) return null;
+  const last = history[history.length - 1]!;
+  const prev = history[history.length - 2]!;
+  return {
+    prev,
+    last,
+    sharesDeltaYi: (last.shares - prev.shares) / 1e8,
+    pctDelta: last.percent - prev.percent,
+    valueDeltaYi:
+      last.marketValue != null && prev.marketValue != null
+        ? (last.marketValue - prev.marketValue) / 1e8
+        : null,
+  };
+});
+/** 机构持有比例相对上一期的变化（百分点） */
+const structureDelta = computed(() => {
+  const list = props.etf?.holderStructure ?? [];
+  if (list.length < 2) return null;
+  return list[list.length - 1]!.instPct - list[list.length - 2]!.instPct;
+});
 const latestScale = computed(() => {
   const history = props.etf?.scaleHistory ?? [];
   return history[history.length - 1] ?? null;
@@ -100,10 +123,18 @@ const pieOption = computed<EChartsCoreOption>(() => {
           汇金展示口径：{{ etf.source.huijinEstimate || "仅展示持有人报告期披露" }}
           <span v-if="latestStructure">
             <br />
-            机构持有比例：{{ formatPct(latestStructure.instPct) }}（{{ latestStructure.date }}，汇金持仓硬上限）
+            机构持有比例：{{ formatPct(latestStructure.instPct) }}（{{ latestStructure.date }}<template v-if="structureDelta != null">，较上期 {{ structureDelta >= 0 ? "+" : "" }}{{ structureDelta.toFixed(2) }}pp</template>，汇金持仓硬上限）
           </span>
           <span v-if="etf.source.holdersFromCache" class="cache-note">· 持有人接口限流，本次沿用 {{ etf.source.holdersFetchedAt?.slice(0, 10) || "上次" }} 成功快照</span>
           <span v-if="etf.source.holdersHistoryDeduplicated" class="cache-note">· 历史日期响应重复，已仅保留一份已验证快照</span>
+        </p>
+        <p v-if="disclosureDelta" class="muted source">
+          披露环比：{{ disclosureDelta.last.reportDate }} 较 {{ disclosureDelta.prev.reportDate }}
+          汇金份额 {{ disclosureDelta.sharesDeltaYi >= 0 ? "+" : "" }}{{ disclosureDelta.sharesDeltaYi.toFixed(2) }} 亿份
+          · 占比 {{ disclosureDelta.pctDelta >= 0 ? "+" : "" }}{{ disclosureDelta.pctDelta.toFixed(2) }}pp
+          <template v-if="disclosureDelta.valueDeltaYi != null">
+            · 估值 {{ disclosureDelta.valueDeltaYi >= 0 ? "+" : "" }}{{ disclosureDelta.valueDeltaYi.toFixed(1) }} 亿元
+          </template>
         </p>
       </div>
       <div v-if="etf.latestHuijin" class="kpi-row">

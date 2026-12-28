@@ -28,7 +28,7 @@ Vue 3 + Vite + Bun + ECharts 看板：按类别自动选取**市值最大**的�
 
 | 数据 | 来源 |
 |------|------|
-| 十大持有人 | 新浪财经 `FundPageInfoService.tabsdcyr`（逐期用官方定期总份额反推校验；实测该接口同一日期会随机返回不同报告期快照，不自洽的丢弃、最新一期最多重试 5 次） |
+| 十大持有人 | 新浪财经 `FundPageInfoService.tabsdcyr`（逐期用官方定期总份额反推校验；实测该接口同一日期会随机返回不同报告期快照，不自洽的丢弃、最新一期最多重试 5 次）；限流缺披露时由 `hjcc-holders.timer` 每小时运行 `bun run refresh:holders` 轻量补抓 |
 | 持有人结构（机构占比） | 天天基金 `FundArchivesDatas?type=cyrjg`（作为汇金持仓硬上限与交叉校验） |
 | ETF 每日总份额 | 上交所 ETF 规模、深交所基金规模官方接口 |
 | 定期规模 / 净资产 | 天天基金 `FundArchivesDatas?type=gmbd` |
@@ -36,7 +36,8 @@ Vue 3 + Vite + Bun + ECharts 看板：按类别自动选取**市值最大**的�
 | ETF 市值/行情 | 东方财富 `push2` clist |
 | ETF 场内换手率/成交额 | 东方财富 `push2delay` `ulist.np` 实时快照（每日抓取积累，无历史回填）；可选直连通达信(tdx)日 K 回算历史换手率（`node-tdx-market` 直连，无需服务），见 [`docs/tdx-integration.md`](docs/tdx-integration.md) |
 | 沪深两融市场合计 | 东方财富 datacenter `RPTA_RZRQ_LSHJ`（融资余额/买入额/两融余额） |
-| 行业板块日线 | 东方财富板块 `push2his` kline（申万二级，BK04-BK10 段） |
+| 行业板块日线 | 东方财富板块 `push2his` kline（申万二级，BK04-BK10 段）；东财被限流时回退 **申万宏源官方申万二级指数**（akshare `index_hist_sw`，124 只，`scripts/sources/sw_sector.py`） |
+| ETF 全市场行情/市值 | 东方财富 `push2` clist；被限流时回退新浪 `Market_Center.getHQNodeData?node=etf_hq_fund`（或候选池 + 定期规模补市值） |
 | 0AMV 价格代理 | 东方财富中证全指 `000985` 日线；主源为通达信(tdx)扩展行情（`node-tdx-market` 直连 market=62），见 [`docs/tdx-integration.md`](docs/tdx-integration.md) |
 | 0AMV 成交额输入 | 东方财富上证综指 `000001` + 深证成指 `399001` 日成交额；主源为通达信(tdx)主行情（`node-tdx-market` 直连），东财为备用 |
 | 中信期货会员股指期货多空持仓 | 中金所官网每日会员持仓排名（`cffex.com.cn`，IF/IH/IC/IM 全部合约中信系会员合计），经 akshare 抓取，无需 Tushare 授权；设置 `TUSHARE_TOKEN` 时改用 Tushare `fut_holding` |
@@ -98,6 +99,8 @@ GitHub Pages 只提供静态文件，不运行本项目的 Bun API 服务。因�
 | 命令 | 作用 |
 |------|------|
 | `bun run fetch` | 拉取最新公开数据 |
+| `bun run refresh:holders` | 轻量补抓缺失的汇金披露（只重试无披露 ETF，合并回快照，不重抓行情/份额/净值） |
+| `bun run health` | 数据健康检查，汇总缺口/陈旧状态；设置 `HJCC_WEBHOOK`（企业微信/钉钉机器人或 ntfy 地址）时推送通知 |
 | `bun run server` | API 服务，端口 8787 |
 | `bun run dev` | Vite 开发服务器 |
 | `bun run build` | 生产构建 |

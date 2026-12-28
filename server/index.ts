@@ -222,9 +222,22 @@ Bun.serve({
 
     if (url.pathname === '/api/dashboard') {
       const data = await loadDashboard()
-      return Response.json(data, {
+      const body = JSON.stringify(data)
+      const accept = req.headers.get('accept-encoding') ?? ''
+      if (accept.includes('gzip')) {
+        return new Response(Bun.gzipSync(body), {
+          headers: {
+            ...cors,
+            'Content-Type': 'application/json; charset=utf-8',
+            'Content-Encoding': 'gzip',
+            'Cache-Control': 'no-cache',
+          },
+        })
+      }
+      return new Response(body, {
         headers: {
           ...cors,
+          'Content-Type': 'application/json; charset=utf-8',
           'Cache-Control': 'no-cache',
         },
       })
