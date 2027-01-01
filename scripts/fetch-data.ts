@@ -412,7 +412,7 @@ async function buildEtfSnapshot(
         '上交所/深交所 ETF 规模（每日总份额）+ 天天基金 FundArchivesDatas type=gmbd（定期净资产）',
       quote: '东方财富 push2 / push2delay clist 完整分页（按 ETF 总市值选取）',
       huijinEstimate:
-        '情景口径：下界从最近披露汇金份额起逐日累加交易所总份额净变化（份额变动全归因汇金）；上界维持最近披露汇金占比不变，且不超过最近一期机构持有份额（天天基金 cyrjg）；展示值取情景加权（下界 2/3 + 上界 1/3）。两者是情景假设而非严格边界，估算不代表汇金实际持仓。',
+        '情景口径：下界从最近披露汇金份额起逐日累加交易所总份额净变化（份额变动全归因汇金）；上界维持最近披露汇金占比不变，且不超过机构持有上限（最近报告期机构份额 + 报告期后净流入放大，天天基金 cyrjg）；展示值取情景加权（下界 2/3 + 上界 1/3）。两者是情景假设而非严格边界，估算不代表汇金实际持仓。',
       holdersFromCache,
       holdersHistoryDeduplicated,
       holdersValidation: holderStats,

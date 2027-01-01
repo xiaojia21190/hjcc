@@ -161,3 +161,31 @@ test('无机构结构数据时保持原区间', () => {
   expect(result[1]!.huijinSharesCeil).toBeCloseTo(50, 4)
   expect(result[1]!.instCapYi).toBeNull()
 })
+
+test('机构上限随报告期后的净流入放大，不再被旧机构占比锁平', () => {
+  const scale = [
+    dailyPoint('2025-12-31', 200, null),
+    dailyPoint('2026-06-30', 100, -100),
+    dailyPoint('2026-12-31', 300, 200),
+  ]
+  const navs = [
+    navPt('2025-12-31', 1),
+    navPt('2026-06-30', 1),
+    navPt('2026-12-31', 1),
+  ]
+  const structure = [
+    { date: '2025-12-31', instPct: 55, individualPct: 45, internalPct: 0, totalSharesYi: 200 },
+    { date: '2026-06-30', instPct: 30, individualPct: 70, internalPct: 0, totalSharesYi: 100 },
+  ]
+  const result = buildHuijinEstimate(scale, [anchorReport(100e8, 50)], navs, structure)
+  const p = result[2]!
+  // 2026-06-30 机构份额 = 100×30% = 30；之后总份额 +200 → 上限 = 30 + 200 = 230
+  // （旧公式 total×30% = 90 会把 floor/ceil 全部夹到 90，占比锁平）
+  expect(p.instCapYi).toBeCloseTo(230, 4)
+  // floor = 0 + 200 = 200；ceil = min(300×50%=150, 230) = 150；存储时按大小排序
+  expect(p.huijinSharesFloor).toBeCloseTo(150, 4)
+  expect(p.huijinSharesCeil).toBeCloseTo(200, 4)
+  expect(p.huijinShares).toBe(
+    Math.round((200 * FLOOR_WEIGHT + 150 * CEIL_WEIGHT) * 1e8),
+  )
+})

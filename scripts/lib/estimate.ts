@@ -35,6 +35,34 @@ export function nearestInstPct(
   return best ? best.instPct : null
 }
 
+/**
+ * 汇金持仓的机构持有上限（亿份）。
+ *
+ * 报告期 R 的机构持有份额 = totalSharesYi(R) × instPct(R)。R 之后机构持仓会随
+ * 一级市场净申购/赎回变化：把上限固定为 `total(t) × instPct(R)` 等于假设机构占比
+ * 恒定，一旦总份额大幅回升（如 2026Q4 各宽基份额翻倍），上限就会被锁死成一条水平线，
+ * 且与“份额变动全归因汇金”的下界情景冲突。这里改为：
+ *   cap(t) = min(total(t), 机构份额(R) + max(0, total(t) - total(R)))
+ * 即报告期后总份额增加的部分最多全部被机构买入（上限随净流入同步放大），
+ * 赎回时上限不缩小（机构可以持有更大比例）。
+ */
+export function nearestInstCapYi(
+  structure: HolderStructurePoint[] | undefined,
+  date: string,
+  totalSharesYi: number,
+): number | null {
+  if (!structure?.length) return null
+  let best: HolderStructurePoint | null = null
+  for (const p of structure) {
+    if (p.date <= date) best = p
+    else break
+  }
+  if (!best) return null
+  const instAtReport = (best.totalSharesYi * best.instPct) / 100
+  const growth = Math.max(0, totalSharesYi - best.totalSharesYi)
+  return Math.min(totalSharesYi, instAtReport + growth)
+}
+
 export function buildHuijinEstimate(
   scale: ScalePoint[],
   reports: HolderReport[],
@@ -95,10 +123,13 @@ export function buildHuijinEstimate(
       const netSub = s.netSubscriptionYi ?? 0
       floorYi = Math.max(0, Math.min(floorYi + netSub, s.totalSharesYi))
 
-      // 上界：占比不变；但汇金属于机构持有人，不得超过最近一期机构持有份额
-      const instPct = nearestInstPct(holderStructure, s.date)
-      const instCapYi =
-        instPct != null ? (s.totalSharesYi * instPct) / 100 : null
+      // 上界：占比不变；但汇金属于机构持有人，不得超过机构持有上限
+      // （报告期机构份额 + 报告期后净流入放大，见 nearestInstCapYi）
+      const instCapYi = nearestInstCapYi(
+        holderStructure,
+        s.date,
+        s.totalSharesYi,
+      )
       let ceilYi = (s.totalSharesYi * latestAnchor.huijinPercent) / 100
       let floorOutYi = floorYi
       if (instCapYi != null) {

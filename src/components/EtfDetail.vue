@@ -123,7 +123,7 @@ const pieOption = computed<EChartsCoreOption>(() => {
           汇金展示口径：{{ etf.source.huijinEstimate || "仅展示持有人报告期披露" }}
           <span v-if="latestStructure">
             <br />
-            机构持有比例：{{ formatPct(latestStructure.instPct) }}（{{ latestStructure.date }}<template v-if="structureDelta != null">，较上期 {{ structureDelta >= 0 ? "+" : "" }}{{ structureDelta.toFixed(2) }}pp</template>，汇金持仓硬上限）
+            机构持有比例：{{ formatPct(latestStructure.instPct) }}（{{ latestStructure.date }}<template v-if="structureDelta != null">，较上期 {{ structureDelta >= 0 ? "+" : "" }}{{ structureDelta.toFixed(2) }}pp</template>，汇金持仓上限基准）
           </span>
           <span v-if="etf.source.holdersFromCache" class="cache-note">· 持有人接口限流，本次沿用 {{ etf.source.holdersFetchedAt?.slice(0, 10) || "上次" }} 成功快照</span>
           <span v-if="etf.source.holdersHistoryDeduplicated" class="cache-note">· 历史日期响应重复，已仅保留一份已验证快照</span>
