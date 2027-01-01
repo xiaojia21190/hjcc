@@ -67,8 +67,14 @@ const option = computed<EChartsCoreOption>(() => {
     '#facc15', '#94a3b8',
   ]
   const series: Record<string, unknown>[] = []
+  // 只给有披露点或估算点的 ETF 建系列与图例，避免图例出现“有名无曲线”的类别
+  const plotted = props.etfs.filter(
+    (e) =>
+      e.huijinHistory.length > 0 ||
+      e.huijinEstimateHistory.some((p) => p.estimateMethod === 'anchored'),
+  )
 
-  props.etfs.forEach((e, i) => {
+  plotted.forEach((e, i) => {
     const color = palette[i % palette.length]
     // 正式披露点（散点，不连线）：趋势图只锚定最新一期披露，
     // 更早的历史披露在详情面板展示，避免稀疏历史点撑出空白时间轴。
@@ -175,7 +181,7 @@ const option = computed<EChartsCoreOption>(() => {
     legend: {
       top: 0,
       type: 'scroll',
-      data: props.etfs.map((e) => e.categoryName),
+      data: plotted.map((e) => e.categoryName),
       textStyle: { color: '#93a4b8', fontSize: 12 },
     },
     // 带宽辅助系列不进图例

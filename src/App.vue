@@ -43,9 +43,44 @@ const shareMode = ref<'all' | 'single' | 'rate'>('all')
 let toastTimer: ReturnType<typeof setTimeout> | null = null
 
 const etfs = computed(() => data.value?.etfs ?? [])
-const mainEtfCount = computed(() => etfs.value.filter((e) => e.isLargest).length)
+/**
+ * 每个类别选一只代表：优先主监测；若主监测十大持有人里没有汇金、而同类补充监测有，
+ * 则用有披露的那只（如科创50：588000 无汇金，588080 有 41.95%，默认应显示 588080）。
+ * 整个类别都没有汇金披露的不进入默认视图，避免图例有名无曲线。
+ */
+const disclosedRepresentatives = computed<EtfSnapshot[]>(() => {
+  const groups = new Map<string, EtfSnapshot[]>()
+  for (const etf of etfs.value) {
+    const list = groups.get(etf.category) ?? []
+    list.push(etf)
+    groups.set(etf.category, list)
+  }
+  const picked: EtfSnapshot[] = []
+  for (const group of groups.values()) {
+    const disclosed = group.filter((etf) => etf.latestHuijin != null)
+    if (disclosed.length === 0) continue
+    const rep = disclosed.find((etf) => etf.isLargest) ?? disclosed[0]!
+    picked.push(rep)
+  }
+  return picked
+})
+const noDisclosureLabels = computed(() => {
+  const groups = new Map<string, EtfSnapshot[]>()
+  for (const etf of etfs.value) {
+    const list = groups.get(etf.category) ?? []
+    list.push(etf)
+    groups.set(etf.category, list)
+  }
+  const labels: string[] = []
+  for (const group of groups.values()) {
+    if (group.some((etf) => etf.latestHuijin != null)) continue
+    const main = group.find((etf) => etf.isLargest) ?? group[0]
+    if (main) labels.push(main.categoryName)
+  }
+  return labels
+})
 const huijinEtfs = computed(() =>
-  huijinScope.value === 'all' ? etfs.value : etfs.value.filter((e) => e.isLargest),
+  huijinScope.value === 'all' ? etfs.value : disclosedRepresentatives.value,
 )
 const selected = computed<EtfSnapshot | null>(() => {
   if (!selectedCode.value) return etfs.value[0] ?? null
@@ -276,7 +311,7 @@ onBeforeUnmount(() => {
             <div>
               <h2>汇金持仓趋势</h2>
               <p class="muted">
-                实点为最新披露，虚线为估算加权点（区间见 tooltip）；默认仅显示主监测 ETF，点击图例可单独查看
+                实点为最新披露，虚线为估算加权点（区间见 tooltip）；默认每类显示有汇金披露的一只<template v-if="noDisclosureLabels.length">（暂无披露：{{ noDisclosureLabels.join('、') }}）</template>，点击图例可单独查看
               </p>
             </div>
             <div class="panel-actions">
@@ -284,7 +319,7 @@ onBeforeUnmount(() => {
                 <button
                         :class="{ on: huijinScope === 'main' }"
                         @click="huijinScope = 'main'">
-                  主监测 {{ mainEtfCount }}
+                  有披露 {{ disclosedRepresentatives.length }}
                 </button>
                 <button
                         :class="{ on: huijinScope === 'all' }"
