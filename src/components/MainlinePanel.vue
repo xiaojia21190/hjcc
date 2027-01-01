@@ -16,6 +16,7 @@ import {
   type MainlineReport,
   type MainlineWindowResult,
 } from '../utils/mainlineSignals'
+import { styleMainlineEtfs } from '../utils/mainlineScope'
 
 const props = withDefaults(
   defineProps<{
@@ -36,10 +37,13 @@ interface MainlinePanelView {
   empty: string
 }
 
-/** 各 ETF 最新日频总份额流向，仅作风格主线旁证（不能识别持有人）。用代码作键，兼容同类多只 ETF。 */
+// 风格主线只用每类主监测且限定标定的 6 类（剔除同类补充监测与中证A500），见 mainlineScope.ts
+const styleEtfs = computed(() => styleMainlineEtfs(props.etfs))
+
+/** 各 ETF 最新日频总份额流向，仅作风格主线旁证（不能识别持有人）。用代码作键。 */
 const styleFlows = computed(() => {
   const flows: Record<string, FlowDirection> = {}
-  for (const etf of props.etfs) {
+  for (const etf of styleEtfs.value) {
     const latest = [...etf.huijinEstimateHistory].reverse().find((p) => p.shareTrend)
     if (latest?.shareTrend) flows[etf.code] = latest.shareTrend
   }
@@ -48,7 +52,7 @@ const styleFlows = computed(() => {
 
 const styleReport = computed<MainlineReport>(() =>
   evaluateMainline(
-    props.etfs.map((etf) => ({
+    styleEtfs.value.map((etf) => ({
       category: etf.code,
       categoryName: etf.categoryName,
       // 主线比较使用累计净值，避免 ETF 分红日的普通净值除息下跌制造假信号。
@@ -100,7 +104,7 @@ const panels = computed(() => [
   toPanel(
     'style',
     '风格主线',
-    '6 只宽基 ETF · 大小盘与成长价值',
+    `${styleEtfs.value.length} 只宽基 ETF · 大小盘与成长价值（标定口径 6 只，中证A500 不参与）`,
     styleReport.value,
     '宽基净值序列不足',
   ),

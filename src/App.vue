@@ -26,6 +26,10 @@ import CiticPanel from './components/CiticPanel.vue'
 import { downloadEtfCsv, downloadMarketCsv, downloadBriefingMd } from './utils/dashboardExport'
 import { formatDateTime } from './utils/format'
 import { waitForRefresh } from './utils/refreshWait'
+import {
+  disclosedRepresentatives as disclosedRepresentativesOf,
+  noDisclosureLabels as noDisclosureLabelsOf,
+} from './utils/huijinScope'
 
 const data = ref<DashboardData | null>(null)
 const loading = ref(true)
@@ -43,42 +47,10 @@ const shareMode = ref<'all' | 'single' | 'rate'>('all')
 let toastTimer: ReturnType<typeof setTimeout> | null = null
 
 const etfs = computed(() => data.value?.etfs ?? [])
-/**
- * 每个类别选一只代表：优先主监测；若主监测十大持有人里没有汇金、而同类补充监测有，
- * 则用有披露的那只（如科创50：588000 无汇金，588080 有 41.95%，默认应显示 588080）。
- * 整个类别都没有汇金披露的不进入默认视图，避免图例有名无曲线。
- */
-const disclosedRepresentatives = computed<EtfSnapshot[]>(() => {
-  const groups = new Map<string, EtfSnapshot[]>()
-  for (const etf of etfs.value) {
-    const list = groups.get(etf.category) ?? []
-    list.push(etf)
-    groups.set(etf.category, list)
-  }
-  const picked: EtfSnapshot[] = []
-  for (const group of groups.values()) {
-    const disclosed = group.filter((etf) => etf.latestHuijin != null)
-    if (disclosed.length === 0) continue
-    const rep = disclosed.find((etf) => etf.isLargest) ?? disclosed[0]!
-    picked.push(rep)
-  }
-  return picked
-})
-const noDisclosureLabels = computed(() => {
-  const groups = new Map<string, EtfSnapshot[]>()
-  for (const etf of etfs.value) {
-    const list = groups.get(etf.category) ?? []
-    list.push(etf)
-    groups.set(etf.category, list)
-  }
-  const labels: string[] = []
-  for (const group of groups.values()) {
-    if (group.some((etf) => etf.latestHuijin != null)) continue
-    const main = group.find((etf) => etf.isLargest) ?? group[0]
-    if (main) labels.push(main.categoryName)
-  }
-  return labels
-})
+// 默认每类显示有汇金披露的一只（主监测无披露时用同类补充监测，如科创50 用 588080），
+// 无任何披露的类别不进入默认视图，避免图例有名无曲线。
+const disclosedRepresentatives = computed(() => disclosedRepresentativesOf(etfs.value))
+const noDisclosureLabels = computed(() => noDisclosureLabelsOf(etfs.value))
 const huijinEtfs = computed(() =>
   huijinScope.value === 'all' ? etfs.value : disclosedRepresentatives.value,
 )

@@ -60,7 +60,13 @@ async function main(): Promise<void> {
     const ageHours = (Date.now() - Date.parse(data.updatedAt)) / 3600000
     const etfs = data.etfs
     const disclosed = etfs.filter((e) => e.latestHuijin != null).length
-    const missing = etfs.filter((e) => e.latestHuijin == null).map((e) => e.code)
+    // 区分“拿不到持有人报告”（数据缺口，需告警）与“报告在但前十没有汇金系”（正常现象）
+    const noReport = etfs
+      .filter((e) => e.holderReports.length === 0)
+      .map((e) => e.code)
+    const noHuijin = etfs
+      .filter((e) => e.holderReports.length > 0 && e.latestHuijin == null)
+      .map((e) => e.code)
     const shortDaily = etfs
       .filter((e) => e.scaleHistory.filter((p) => p.frequency === 'daily').length < 120)
       .map((e) => e.code)
@@ -68,13 +74,17 @@ async function main(): Promise<void> {
     const issues: string[] = []
     if (ageHours > 26) issues.push(`快照已 ${ageHours.toFixed(1)} 小时未更新`)
     if (sector?.stale) issues.push(`板块沿用旧快照 ${sector.coverage}/${sector.expected}`)
-    if (missing.length) issues.push(`缺汇金披露: ${missing.join(',')}`)
+    if (data.marketActiveCapQuality?.source === 'cache') issues.push('0AMV 沿用旧缓存')
+    if (noReport.length) issues.push(`无持有人报告: ${noReport.join(',')}`)
     if (shortDaily.length) issues.push(`日份额过短: ${shortDaily.join(',')}`)
 
     lines.push(
       `hjcc 数据健康 ${data.updatedAt}（${ageHours.toFixed(1)}h 前）`,
       `ETF ${etfs.length} 只 · 汇金披露 ${disclosed}/${etfs.length} · 合计 ${((data.summary.totalHuijinMarketValue ?? 0) / 1e8).toFixed(1)} 亿`,
     )
+    if (noHuijin.length) {
+      lines.push(`ℹ 报告无汇金（十大持有人未出现汇金系）: ${noHuijin.join(',')}`)
+    }
     if (issues.length) lines.push(`⚠ ${issues.join('；')}`)
     else lines.push('✅ 无异常')
   }

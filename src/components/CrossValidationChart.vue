@@ -4,6 +4,7 @@ import type { EtfSnapshot, MarketActiveCapPoint } from '../../shared/types'
 import BaseChart from './BaseChart.vue'
 import type { EChartsCoreOption } from 'echarts/core'
 import { activeCapCorrelation } from '../utils/activeCapStats'
+import { basketEtfs as basketMainlineEtfs } from '../utils/mainlineScope'
 
 const props = withDefaults(
   defineProps<{
@@ -46,9 +47,12 @@ function amvDailyChange(history: MarketActiveCapPoint[]): { date: string; value:
   return out
 }
 
+// 每类主监测一只，避免同类两只 ETF 重复计权（上证50/沪深300 等各两只），见 mainlineScope.ts
+const basketEtfs = computed(() => basketMainlineEtfs(props.etfs))
+
 const correlations = computed(() => {
-  if (props.marketHistory.length === 0 || props.etfs.length === 0) return null
-  const share = basketShareChange(props.etfs)
+  if (props.marketHistory.length === 0 || basketEtfs.value.length === 0) return null
+  const share = basketShareChange(basketEtfs.value)
   const amv = amvDailyChange(props.marketHistory)
   const corr60 = activeCapCorrelation(props.marketHistory, share, 60)
   const corr120 = activeCapCorrelation(props.marketHistory, share, 120)
@@ -137,7 +141,7 @@ const option = computed<EChartsCoreOption>(() => {
     <div class="panel-head" style="margin-bottom: 8px">
       <div>
         <p class="muted">
-          上：0AMV 活筹单日变化（亿元）；下：六只宽基 ETF 份额 5 日变化（亿份，等权平均）。
+          上：0AMV 活筹单日变化（亿元）；下：{{ basketEtfs.length }} 只宽基 ETF（每类主监测一只）份额 5 日变化（亿份，等权平均）。
           秩相关衡量"市场活筹抬升时 ETF 份额是否同步扩张"，不识别持有人、不构成因果。
         </p>
       </div>

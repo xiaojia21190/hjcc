@@ -7,6 +7,7 @@ import {
   estimateRangeYi,
   formatEstimateSharesRange,
 } from '../utils/estimateDisplay'
+import { plottedHuijinEtfs } from '../utils/huijinScope'
 
 const props = withDefaults(
   defineProps<{
@@ -68,11 +69,7 @@ const option = computed<EChartsCoreOption>(() => {
   ]
   const series: Record<string, unknown>[] = []
   // 只给有披露点或估算点的 ETF 建系列与图例，避免图例出现“有名无曲线”的类别
-  const plotted = props.etfs.filter(
-    (e) =>
-      e.huijinHistory.length > 0 ||
-      e.huijinEstimateHistory.some((p) => p.estimateMethod === 'anchored'),
-  )
+  const plotted = plottedHuijinEtfs(props.etfs)
 
   plotted.forEach((e, i) => {
     const color = palette[i % palette.length]
