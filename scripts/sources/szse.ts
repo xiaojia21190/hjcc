@@ -16,14 +16,19 @@ interface SzseScaleResponse {
   error?: string | null
 }
 
+/**
+ * 深交所「基金规模」接口单次查询跨度限制为一个月（超出返回
+ * “最多只能查询一月的数据，请缩小查询范围再查询”），因此按自然月切分。
+ */
 export function splitDateRanges(start: string, end: string): Array<[string, string]> {
   const ranges: Array<[string, string]> = []
-  let cursor = new Date(`${start}T00:00:00Z`)
   const final = new Date(`${end}T00:00:00Z`)
+  let cursor = new Date(`${start}T00:00:00Z`)
   while (cursor <= final) {
-    const rangeEnd = new Date(cursor)
-    rangeEnd.setUTCDate(rangeEnd.getUTCDate() + 169)
-    if (rangeEnd > final) rangeEnd.setTime(final.getTime())
+    const monthEnd = new Date(
+      Date.UTC(cursor.getUTCFullYear(), cursor.getUTCMonth() + 1, 0),
+    )
+    const rangeEnd = monthEnd > final ? final : monthEnd
     ranges.push([
       cursor.toISOString().slice(0, 10),
       rangeEnd.toISOString().slice(0, 10),

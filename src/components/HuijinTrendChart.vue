@@ -6,7 +6,6 @@ import type { EChartsCoreOption } from 'echarts/core'
 import {
   estimateRangeYi,
   formatEstimateSharesRange,
-  rangeToChartBounds,
 } from '../utils/estimateDisplay'
 
 const props = withDefaults(
@@ -61,7 +60,12 @@ function anchoredValue(p: HuijinEstimatePoint): number | null {
 }
 
 const option = computed<EChartsCoreOption>(() => {
-  const palette = ['#3d9cf0', '#5eead4', '#f0b429', '#c084fc', '#f07178', '#7fd99a']
+  // 14 只 ETF 同时展示时需 14 种可区分颜色，避免 6 色循环造成同色多线
+  const palette = [
+    '#3d9cf0', '#5eead4', '#f0b429', '#c084fc', '#f07178', '#7fd99a',
+    '#f472b6', '#38bdf8', '#a3e635', '#fb923c', '#e879f9', '#2dd4bf',
+    '#facc15', '#94a3b8',
+  ]
   const series: Record<string, unknown>[] = []
 
   props.etfs.forEach((e, i) => {
@@ -77,7 +81,7 @@ const option = computed<EChartsCoreOption>(() => {
       itemStyle: { color },
       data: lastV != null ? [{ value: [lastH!.reportDate, lastV] }] : [],
     })
-    // 占比区间估算（虚线），从最近披露点桥接
+    // 估算折线（虚线），从最近披露点桥接；区间信息放在 tooltip，不再绘制面积带
     const anchored = e.huijinEstimateHistory.filter(
       (p) => p.estimateMethod === 'anchored',
     )
@@ -105,77 +109,15 @@ const option = computed<EChartsCoreOption>(() => {
       })
       .filter(Boolean) as SeriesItem[]
 
-    // floor~ceil 带宽：stack 基线 + 宽度，视觉上托住虚线点估计
-    const bandPairs = anchored
-      .map((p) => {
-        const range = estimateRangeYi(p)
-        if (!range) return null
-        const bounds = rangeToChartBounds(range, props.metric, p.huijinValueYi)
-        if (!bounds) return null
-        return {
-          date: p.date,
-          floor: bounds.floor,
-          width: Math.max(0, bounds.ceil - bounds.floor),
-        }
-      })
-      .filter(Boolean) as { date: string; floor: number; width: number }[]
-    if (bandPairs.length > 0) {
-      series.push({
-        name: `${e.categoryName}·区间下界`,
-        type: 'line',
-        stack: `band-${e.code}`,
-        symbol: 'none',
-        lineStyle: { opacity: 0, width: 0 },
-        areaStyle: { opacity: 0 },
-        data: bandPairs.map((b) => [b.date, b.floor]),
-        tooltip: { show: false },
-        silent: true,
-        z: 1,
-      })
-      series.push({
-        name: `${e.categoryName}·区间带宽`,
-        type: 'line',
-        stack: `band-${e.code}`,
-        symbol: 'none',
-        lineStyle: { opacity: 0, width: 0 },
-        areaStyle: { color, opacity: 0.12 },
-        data: bandPairs.map((b) => [b.date, b.width]),
-        tooltip: { show: false },
-        silent: true,
-        z: 1,
-      })
-    }
-
     series.push({
       name: e.categoryName,
       type: 'line',
       showSymbol: false,
-      lineStyle: { width: 1.6, type: 'dashed' },
+      lineStyle: { width: 1.8, type: 'dashed' },
       itemStyle: { color },
       data: [...bridge, ...estData],
       z: 3,
     })
-    // 份额 5 日变化率次轴曲线
-    const changeData = anchored
-      .map((p) =>
-        p.shareChangePct5d != null
-          ? { value: [p.date, p.shareChangePct5d], itemStyle: { color } }
-          : null,
-      )
-      .filter(Boolean) as { value: [string, number]; itemStyle: { color: string } }[]
-    if (changeData.length) {
-      series.push({
-        name: `${e.categoryName} 份额变化率`,
-        type: 'line',
-        yAxisIndex: 1,
-        showSymbol: false,
-        lineStyle: { width: 1, opacity: 0.5 },
-        itemStyle: { color },
-        data: changeData,
-        tooltip: { show: false },
-        z: 2,
-      } as Record<string, unknown>)
-    }
   })
 
   const yName =
@@ -237,26 +179,17 @@ const option = computed<EChartsCoreOption>(() => {
       textStyle: { color: '#93a4b8', fontSize: 12 },
     },
     // 带宽辅助系列不进图例
-    grid: { left: 52, right: 56, top: 56, bottom: 36 },
+    grid: { left: 52, right: 24, top: 56, bottom: 36 },
     xAxis: {
       type: 'time',
       ...axisStyle,
     },
-    yAxis: [
-      {
-        type: 'value',
-        name: yName,
-        nameTextStyle: { color: '#6b7c90', fontSize: 11 },
-        ...axisStyle,
-      },
-      {
-        type: 'value',
-        name: '5日份额变化率 %',
-        nameTextStyle: { color: '#6b7c90', fontSize: 11 },
-        ...axisStyle,
-        splitLine: { show: false },
-      },
-    ],
+    yAxis: {
+      type: 'value',
+      name: yName,
+      nameTextStyle: { color: '#6b7c90', fontSize: 11 },
+      ...axisStyle,
+    },
     series,
   }
 })
@@ -264,7 +197,7 @@ const option = computed<EChartsCoreOption>(() => {
 
 <template>
   <p v-if="hasVerifiedPoint" class="chart-note">
-    实点为基金年报/半年报「十大持有人」正式披露；浅色带为 floor~ceil 占比区间，虚线为加权展示点（下界 2/3 + 上界 1/3，非中值）。下界=份额变动全归因汇金，上界=披露占比不变。次轴细线为近 5 日<strong>ETF 总份额</strong>变化率，不能识别持有人，不代表汇金操作。
+    实点为基金年报/半年报「十大持有人」最新披露；虚线为占比区间估算加权点（下界 2/3 + 上界 1/3，非中值；tooltip 含 floor~ceil 区间与低分辨标记），不代表实际持仓。点击图例可隐藏/单独查看某只。
     <template v-if="lowResCount > 0">
       当前有 <strong>{{ lowResCount }}</strong> 只末日区间宽度 ≥ 总份额 30%，带宽很宽时点估计不可依赖。
     </template>

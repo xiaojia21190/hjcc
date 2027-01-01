@@ -68,6 +68,34 @@ const items = computed(() => {
     latestDailyShareDate != null &&
     earliestDailyShareDate != null &&
     earliestDailyShareDate !== latestDailyShareDate
+  const laggingShareEtfs = etfs
+    .map((etf) => ({
+      code: etf.code,
+      market: etf.market,
+      last: etf.scaleHistory.filter((point) => point.frequency === 'daily').at(-1)?.date,
+    }))
+    .filter(
+      (item) =>
+        item.last != null &&
+        latestDailyShareDate != null &&
+        item.last < latestDailyShareDate,
+    )
+  const laggingShareCodes = laggingShareEtfs.map((item) => item.code)
+  // 深市份额按 T+1 发布，只落后最新交易日几天属正常发布时滞，不是抓取缺口
+  const shareLagIsSzseDelay =
+    laggingShareEtfs.length > 0 &&
+    laggingShareEtfs.every((item) => item.market === 'SZ') &&
+    latestDailyShareDate != null &&
+    earliestDailyShareDate != null &&
+    (new Date(`${latestDailyShareDate}T00:00:00Z`).getTime() -
+      new Date(`${earliestDailyShareDate}T00:00:00Z`).getTime()) /
+      86_400_000 <=
+      4
+  const missingShareCodes = etfs
+    .filter(
+      (etf) => !etf.scaleHistory.some((point) => point.frequency === 'daily'),
+    )
+    .map((etf) => etf.code)
   // 份额整体滞后于市场交易日轴：交易所 T 日份额发布晚于收盘行情，
   // 抓取早于发布时机或当日未发布时，最新 daily 日期会落后于行情末尾日。
   const marketLastDate = latestMarket?.date ?? null
@@ -77,6 +105,14 @@ const items = computed(() => {
     latestDailyShareDate < marketLastDate
   const disclosed = etfs.filter((etf) => etf.latestHuijin != null).length
   const cached = etfs.filter((etf) => etf.source.holdersFromCache).length
+  const noReportCodes = etfs
+    .filter((etf) => etf.holderReports.length === 0)
+    .map((etf) => etf.code)
+  const noHuijinCodes = etfs
+    .filter(
+      (etf) => etf.holderReports.length > 0 && etf.latestHuijin == null,
+    )
+    .map((etf) => etf.code)
   const anchoredEtfs = etfs.filter((etf) =>
     etf.huijinEstimateHistory.some((p) => p.estimateMethod === 'anchored'),
   )
@@ -86,6 +122,7 @@ const items = computed(() => {
       .find((p) => p.estimateMethod === 'anchored')
     return estimateRangeYi(last)?.lowResolution
   })
+  const lowResCodes = lowResEtfs.map((etf) => etf.code)
   // 机构持有比例硬上限已生效的 ETF 数（最近一个 anchored 点带 instCapYi）
   const cappedEtfs = anchoredEtfs.filter((etf) => {
     const last = [...etf.huijinEstimateHistory]
@@ -152,14 +189,21 @@ const items = computed(() => {
         : shareMarketLag
           ? '日期滞后'
           : shareDateLag
-            ? '部分滞后'
+            ? shareLagIsSzseDelay
+              ? '深市待发布'
+              : '部分滞后'
             : '完整',
       detail: [
         `${dailyShareCovered}/${total} 只`,
         `最新 ${latestDailyShareDate ?? '—'}`,
         shareMarketLag ? `行情已至 ${marketLastDate}` : null,
-        !shareMarketLag && shareDateLag
-          ? `个别滞后至 ${earliestDailyShareDate}`
+        laggingShareEtfs.length > 0
+          ? shareLagIsSzseDelay
+            ? `深市 T+1 待发布 ${laggingShareCodes.join('/')}（至 ${earliestDailyShareDate}）`
+            : `滞后 ${laggingShareCodes.length} 只（${laggingShareCodes.join('/')}，最早 ${earliestDailyShareDate}）`
+          : null,
+        missingShareCodes.length > 0
+          ? `无日份额 ${missingShareCodes.join('/')}`
           : null,
       ]
         .filter((part): part is string => !!part)
@@ -171,7 +215,14 @@ const items = computed(() => {
     {
       label: '汇金披露',
       status: disclosed === total ? '完整' : '待补充',
-      detail: `${disclosed}/${total} 只 · 缓存沿用 ${cached} 只`,
+      detail: [
+        `${disclosed}/${total} 只`,
+        noReportCodes.length > 0 ? `无报告 ${noReportCodes.join('/')}` : null,
+        noHuijinCodes.length > 0 ? `报告无汇金 ${noHuijinCodes.join('/')}` : null,
+        cached > 0 ? `沿用缓存 ${cached} 只` : null,
+      ]
+        .filter((part): part is string => !!part)
+        .join(' · '),
       tone: (disclosed === total ? 'ok' : 'partial') as QualityTone,
     },
     {
@@ -189,7 +240,7 @@ const items = computed(() => {
               `情景加权 ${anchoredEtfs.length}/${total} 只`,
               `机构上限约束 ${cappedEtfs}/${anchoredEtfs.length} 只`,
               lowResEtfs.length > 0
-                ? `${lowResEtfs.length} 只区间过宽（≥30% 总份额）`
+                ? `${lowResEtfs.length} 只区间过宽（${lowResCodes.join('/')}，≥30% 总份额）`
                 : '点估计可用',
             ].join(' · '),
       tone: (anchoredEtfs.length === 0

@@ -13,7 +13,11 @@ const props = withDefaults(
   { etf: null, etfs: () => [], mode: 'all' },
 )
 
-const palette = ['#3d9cf0', '#5eead4', '#f0b429', '#c084fc', '#f07178', '#7fd99a']
+const palette = [
+  '#3d9cf0', '#5eead4', '#f0b429', '#c084fc', '#f07178', '#7fd99a',
+  '#f472b6', '#38bdf8', '#a3e635', '#fb923c', '#e879f9', '#2dd4bf',
+  '#facc15', '#94a3b8',
+]
 const OFFICIAL_DISPLAY_POINTS = 250
 const axisStyle = {
   axisLine: { lineStyle: { color: 'rgba(148,163,184,0.25)' } },
@@ -27,6 +31,18 @@ function recentCutoff(dates: string[], years = 6): string | null {
   latest.setUTCFullYear(latest.getUTCFullYear() - years)
   return latest.toISOString().slice(0, 10)
 }
+
+function dailyPoints(etf: EtfSnapshot) {
+  return etf.scaleHistory.filter((point) => point.frequency === 'daily')
+}
+
+/** 无交易所日频份额的 ETF（只有定期报告稀疏点），不参与横向对比图。 */
+const noDailyEtfs = computed(() =>
+  props.etfs.filter((etf) => dailyPoints(etf).length === 0),
+)
+const hasDailyEtfs = computed(() =>
+  props.etfs.filter((etf) => dailyPoints(etf).length > 0),
+)
 
 const timeAxis = {
   type: 'time' as const,
@@ -164,8 +180,8 @@ const option = computed<EChartsCoreOption>(() => {
 
   // 份额 5 日变化率叠加模式：跨 ETF 可比
   if (props.mode === 'rate') {
-    const rateSeries = props.etfs.map((etf, index) => {
-      const daily = etf.scaleHistory.filter((point) => point.frequency === 'daily')
+    const rateSeries = hasDailyEtfs.value.map((etf, index) => {
+      const daily = dailyPoints(etf)
       const points: [string, number][] = []
       for (let i = 5; i < daily.length; i++) {
         const base = daily[i - 5].totalSharesYi
@@ -174,7 +190,7 @@ const option = computed<EChartsCoreOption>(() => {
         points.push([daily[i].date, ((cur - base) / base) * 100])
       }
       return {
-        name: etf.categoryName,
+        name: etf.name,
         type: 'line' as const,
         showSymbol: false,
         smooth: false,
@@ -211,10 +227,13 @@ const option = computed<EChartsCoreOption>(() => {
     }
   }
 
-  const displayHistories = props.etfs.map((etf) => {
-    const daily = etf.scaleHistory.filter((point) => point.frequency === 'daily')
-    return { etf, history: daily.length ? daily.slice(-OFFICIAL_DISPLAY_POINTS) : etf.scaleHistory }
-  })
+  // 全部对比：只用交易所日频份额，统一取最近 250 个交易日。
+  // 不再把“无日份额”的 ETF 退回到定期报告稀疏点——那会把时间轴拉到多年前、
+  // 且只有一条线孤零零出现，看起来像数据错误。
+  const displayHistories = hasDailyEtfs.value.map((etf) => ({
+    etf,
+    history: dailyPoints(etf).slice(-OFFICIAL_DISPLAY_POINTS),
+  }))
   const allDates = displayHistories.flatMap(({ history }) =>
     history.map((point) => point.date),
   )
@@ -224,7 +243,7 @@ const option = computed<EChartsCoreOption>(() => {
       ? fullHistory.filter((point) => point.date >= cutoff)
       : fullHistory
     return {
-      name: `${etf.categoryName} · 总份额`,
+      name: etf.name,
       type: 'line' as const,
       smooth: false,
       showSymbol: history.length < 80,
@@ -262,5 +281,8 @@ const option = computed<EChartsCoreOption>(() => {
 </script>
 
 <template>
+  <p v-if="noDailyEtfs.length > 0 && mode !== 'single'" class="chart-note">
+    仅对比有交易所日频份额的 {{ hasDailyEtfs.length }} 只 ETF（最近 250 个交易日）；{{ noDailyEtfs.map((etf) => `${etf.code} ${etf.name}`).join('、') }} 暂无日频份额，未纳入对比。
+  </p>
   <BaseChart :option="option" height="380px" />
 </template>

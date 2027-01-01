@@ -18,10 +18,17 @@ export interface ComputeFetchDatesArgs {
   backfillStart?: string
 }
 
+/** 是否为交易日可能的星期（A 股周末从不交易；用于剔除数据源混入的周末日期）。 */
+export function isTradingWeekday(date: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false
+  const day = new Date(`${date}T00:00:00Z`).getUTCDay()
+  return day !== 0 && day !== 6
+}
+
 /** 合并多个交易日来源，避免单个行情源缺日截断官方份额抓取窗口。 */
 export function mergeTradingDates(...dateLists: string[][]): string[] {
   return [...new Set(dateLists.flat())]
-    .filter((date) => /^\d{4}-\d{2}-\d{2}$/.test(date))
+    .filter((date) => /^\d{4}-\d{2}-\d{2}$/.test(date) && isTradingWeekday(date))
     .sort()
 }
 

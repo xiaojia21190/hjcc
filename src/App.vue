@@ -38,10 +38,15 @@ let logPollTimer: ReturnType<typeof setInterval> | null = null
 const toast = ref({ show: false, tone: 'ok' as 'ok' | 'error', text: '' })
 const selectedCode = ref('')
 const metric = ref<'percent' | 'shares' | 'value'>('percent')
+const huijinScope = ref<'main' | 'all'>('main')
 const shareMode = ref<'all' | 'single' | 'rate'>('all')
 let toastTimer: ReturnType<typeof setTimeout> | null = null
 
 const etfs = computed(() => data.value?.etfs ?? [])
+const mainEtfCount = computed(() => etfs.value.filter((e) => e.isLargest).length)
+const huijinEtfs = computed(() =>
+  huijinScope.value === 'all' ? etfs.value : etfs.value.filter((e) => e.isLargest),
+)
 const selected = computed<EtfSnapshot | null>(() => {
   if (!selectedCode.value) return etfs.value[0] ?? null
   return etfs.value.find((e) => e.code === selectedCode.value) ?? null
@@ -271,28 +276,42 @@ onBeforeUnmount(() => {
             <div>
               <h2>汇金持仓趋势</h2>
               <p class="muted">
-                虚线为占比区间估算加权点（tooltip 含 floor~ceil，宽区间标低分辨）；次轴细线为 ETF 总份额 5 日变化率，不能识别持有人
+                实点为最新披露，虚线为估算加权点（区间见 tooltip）；默认仅显示主监测 ETF，点击图例可单独查看
               </p>
             </div>
-            <div class="seg">
-              <button
-                      :class="{ on: metric === 'percent' }"
-                      @click="metric = 'percent'">
-                占比%
-              </button>
-              <button
-                      :class="{ on: metric === 'shares' }"
-                      @click="metric = 'shares'">
-                份额
-              </button>
-              <button
-                      :class="{ on: metric === 'value' }"
-                      @click="metric = 'value'">
-                估值
-              </button>
+            <div class="panel-actions">
+              <div class="seg">
+                <button
+                        :class="{ on: huijinScope === 'main' }"
+                        @click="huijinScope = 'main'">
+                  主监测 {{ mainEtfCount }}
+                </button>
+                <button
+                        :class="{ on: huijinScope === 'all' }"
+                        @click="huijinScope = 'all'">
+                  全部 {{ etfs.length }}
+                </button>
+              </div>
+              <div class="seg">
+                <button
+                        :class="{ on: metric === 'percent' }"
+                        @click="metric = 'percent'">
+                  占比%
+                </button>
+                <button
+                        :class="{ on: metric === 'shares' }"
+                        @click="metric = 'shares'">
+                  份额
+                </button>
+                <button
+                        :class="{ on: metric === 'value' }"
+                        @click="metric = 'value'">
+                  估值
+                </button>
+              </div>
             </div>
           </div>
-          <HuijinTrendChart :etfs="etfs" :metric="metric" />
+          <HuijinTrendChart :etfs="huijinEtfs" :metric="metric" />
         </section>
 
         <section class="card panel">
@@ -335,7 +354,7 @@ onBeforeUnmount(() => {
             <div>
               <h2>ETF 份额变化趋势</h2>
               <p class="muted">
-                总份额来自交易所官方日频规模，净变化为相邻交易日份额差；单只模式仅标记汇金披露份额
+                总份额来自交易所官方日频规模（对比图统一取最近 250 个交易日）；单只模式仅标记汇金披露份额
               </p>
             </div>
             <div class="seg">

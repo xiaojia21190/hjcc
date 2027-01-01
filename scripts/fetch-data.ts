@@ -18,6 +18,7 @@ import type {
 } from '../shared/types'
 import {
   computeOfficialFetchDates,
+  isTradingWeekday,
   mergeTradingDates,
 } from '../shared/backfill-window'
 import { buildHuijinEstimate } from './lib/estimate'
@@ -171,7 +172,7 @@ async function fetchOfficialShareHistories(
       const retryDates = [
         ...(prevGaps?.sseFailedDates ?? []),
         ...(prevGaps?.sseEmptyDates ?? []),
-      ]
+      ].filter(isTradingWeekday)
       if (retryDates.length) {
         const dates = fetchDatesByCode.get(quote.code) ?? []
         const merged = [...new Set([...retryDates, ...dates])].sort()
@@ -179,7 +180,12 @@ async function fetchOfficialShareHistories(
       }
     } else if (quote.market === 'SZ' && prevGaps?.szseEmptyDates?.length) {
       const dates = fetchDatesByCode.get(quote.code) ?? []
-      const merged = [...new Set([...prevGaps.szseEmptyDates, ...dates])].sort()
+      // 只重试“成立以来”的日期：上市前的日期永远无数据，不能当作未发布反复补抓
+      const earliestKnown = histories.get(quote.code)?.[0]?.date
+      const retryDates = prevGaps.szseEmptyDates.filter(
+        (d) => isTradingWeekday(d) && (!earliestKnown || d >= earliestKnown),
+      )
+      const merged = [...new Set([...retryDates, ...dates])].sort()
       fetchDatesByCode.set(quote.code, merged)
     }
   }
@@ -261,8 +267,14 @@ async function fetchOfficialShareHistories(
     )
     const inFailedRange = (date: string) =>
       failedSpans.some(([s, e]) => !!s && !!e && date >= s && date <= e)
+    // 仅统计“有数据以来”的未发布日期：基金上市前（如 159352 于 2024-10-14 上市，
+    // 回填窗口却从 2024-01-02 开始）本就没有份额，不能算作未发布缺口。
+    const earliestKnown = histories.get(quote.code)?.[0]?.date
     const szseEmptyDates = dates.filter(
-      (date) => !fetchedDates.has(date) && !inFailedRange(date),
+      (date) =>
+        !fetchedDates.has(date) &&
+        !inFailedRange(date) &&
+        (!earliestKnown || date >= earliestKnown),
     )
     const gap: { szseFailedRanges?: string[]; szseEmptyDates?: string[] } = {}
     if (failedRanges.length) gap.szseFailedRanges = failedRanges
