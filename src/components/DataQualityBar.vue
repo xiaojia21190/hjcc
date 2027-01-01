@@ -15,10 +15,14 @@ function marketSourceLabel(source?: string): string {
       return '通达信历史日线'
     case 'eastmoney-history':
       return '东财历史日线'
+    case 'tencent-history':
+      return '腾讯历史日线（备用源）'
     case 'tushare-history':
       return 'Tushare 历史日线'
     case 'latest-snapshot':
       return '东财最新快照'
+    case 'tencent-snapshot':
+      return '腾讯最新快照（备用源）'
     case 'cache':
       return '上次缓存'
     default:

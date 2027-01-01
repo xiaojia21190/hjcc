@@ -54,6 +54,10 @@ import { fetchAllHolderReports } from './sources/sina'
 import { fetchSseDailyShares, type OfficialDailySharePoint } from './sources/sse'
 import { fetchSzseDailyShares } from './sources/szse'
 import { fetchLatestMarketActiveCapHistory } from './sources/market-latest'
+import {
+  fetchTencentLatestMarketActiveCapHistory,
+  fetchTencentMarketActiveCapHistory,
+} from './sources/tencent-index'
 
 import { fetchTushareMarketSeries } from './sources/tushare'
 
@@ -465,6 +469,27 @@ export async function resolveMarketActiveCapHistory(
     console.warn('中证全指 0AMV 日线抓取失败，进入备用链', error)
   }
 
+  // 腾讯指数日线备用源：东财 push2/push2his 对 OrangePi 长期返回 TCP RST，
+  // 腾讯同网络可达且收盘价/成交额与东财缓存逐日一致，作为第二历史源。
+  try {
+    const history = await fetchTencentMarketActiveCapHistory()
+    if (history.length === 0) {
+      throw new Error('腾讯历史日线返回空的 0AMV 序列')
+    }
+    return {
+      history,
+      quality: {
+        source: 'tencent-history',
+        asOf: history.at(-1)?.date ?? null,
+        isPartial: false,
+        warning: warnings.join('；') || null,
+      },
+    }
+  } catch (error) {
+    warnings.push('腾讯历史日线不可用')
+    console.warn('腾讯指数 0AMV 日线抓取失败，继续备用链', error)
+  }
+
   const tushareToken = process.env.TUSHARE_TOKEN?.trim()
   const tushareFallbackEnabled = process.env.TUSHARE_FALLBACK === '1'
   if (tushareToken && tushareFallbackEnabled) {
@@ -505,8 +530,26 @@ export async function resolveMarketActiveCapHistory(
       },
     }
   } catch (error) {
-    warnings.push('最新指数快照不可用，沿用上次缓存')
-    console.warn('最新指数快照也失败，将沿用上次快照', error)
+    warnings.push('最新指数快照不可用')
+    console.warn('东财最新指数快照失败，尝试腾讯最新快照', error)
+  }
+
+  try {
+    const history = await fetchTencentLatestMarketActiveCapHistory(
+      previous?.marketActiveCapHistory ?? [],
+    )
+    return {
+      history,
+      quality: {
+        source: 'tencent-snapshot',
+        asOf: history.at(-1)?.date ?? null,
+        isPartial: true,
+        warning: warnings.join('；'),
+      },
+    }
+  } catch (error) {
+    warnings.push('腾讯最新快照不可用，沿用上次缓存')
+    console.warn('腾讯最新快照也失败，将沿用上次快照', error)
   }
 
   const history = previous?.marketActiveCapHistory ?? []
@@ -766,7 +809,7 @@ async function main() {
     etfs,
     marketActiveCapHistory,
     marketActiveCapSource:
-      '指南针 0AMV（活筹指数）公开近似公式：SMA(沪深两市成交额,10,1) × 中证全指收盘 / 前5日中证全指均值；价格代理来自东方财富中证全指 000985，成交额为上证综指 000001 与深证成指 399001 日成交额之和。指南针原版算法未公开，本序列用于观察方向和趋势，不等同于 ETF 份额、基金净资产或官方 0AMV 绝对值。',
+      '指南针 0AMV（活筹指数）公开近似公式：SMA(沪深两市成交额,10,1) × 中证全指收盘 / 前5日中证全指均值；价格代理为中证全指 000985，成交额为上证综指 000001 与深证成指 399001 日成交额之和。历史日线主源为东方财富（push2his），被限流时自动回退腾讯证券指数日线（newfqkline，收盘价与成交额和东财逐日一致）；最新交易日缺失时可用腾讯行情快照补齐。指南针原版算法未公开，本序列用于观察方向和趋势，不等同于 ETF 份额、基金净资产或官方 0AMV 绝对值。',
     marketActiveCapQuality: marketActiveCapResolution.quality,
     marginHistory,
     citicPositionHistory,

@@ -160,8 +160,10 @@ export interface MarketActiveCapPoint {
 export type MarketActiveCapDataSource =
   | 'tdx'
   | 'eastmoney-history'
+  | 'tencent-history'
   | 'tushare-history'
   | 'latest-snapshot'
+  | 'tencent-snapshot'
   | 'cache'
 
 /** 0AMV 本次快照实际使用的数据源和完整性状态。 */
